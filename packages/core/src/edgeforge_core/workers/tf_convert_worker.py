@@ -5,15 +5,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 from edgeforge_core.preprocess import load_npy_float32, transpose_nhwc_to_nchw
 from edgeforge_core.provenance import ParityReport, utc_now_iso
 from edgeforge_core.stages.runner import StageWorkerRequest, WorkerJsonLineEvent
 from edgeforge_core.store import atomic_write_bytes, atomic_write_json
-from edgeforge_core.zoo.entrypoints import compute_parity_stats, eval_tiny_cnn_nhwc
+from edgeforge_core.zoo.entrypoints import (
+    compute_parity_stats,
+    eval_tiny_cnn_nchw,
+    eval_tiny_cnn_nhwc,
+)
 
 
 def _emit(event: str, payload: dict[str, Any] | None = None) -> None:
@@ -35,9 +39,9 @@ def _append_log(log_path: Path, line: str) -> None:
 
 def _try_import_tf_stack() -> tuple[Any, Any, Any] | None:
     try:
-        import onnx2tf  # type: ignore[import-not-found]
-        import onnxruntime as ort  # type: ignore[import-not-found]
-        import tensorflow as tf  # type: ignore[import-not-found]
+        import onnx2tf
+        import onnxruntime as ort
+        import tensorflow as tf
     except ImportError:
         return None
     return tf, onnx2tf, ort
@@ -75,10 +79,18 @@ def _run_fixture_convert(req: StageWorkerRequest, raw_onnx: bytes, log_path: Pat
 
     sample_shape_nhwc, flat_nhwc = load_npy_float32(Path(req.parity_samples_npy_path))
     n, h, w, c = sample_shape_nhwc
-    _, ort_logits = load_npy_float32(Path(req.reference_outputs_npy_path))
+    weights = onnx_meta["weights"]
+    ref_path = Path(req.reference_outputs_npy_path)
+    if ref_path.is_file():
+        _, ort_logits = load_npy_float32(ref_path)
+    else:
+        if onnx_meta.get("layout_source") == "NCHW":
+            batch_shape_src, flat_src = transpose_nhwc_to_nchw((n, h, w, c), flat_nhwc)
+        else:
+            batch_shape_src, flat_src = (n, h, w, c), flat_nhwc
+        _, ort_logits = eval_tiny_cnn_nchw(batch_shape_src, flat_src, weights)
 
     _emit("progress", {"message": "Converting ONNX graph to canonical NHWC FP32 TFLite"})
-    weights = onnx_meta["weights"]
     tflite_meta = {
         "format": "EDGEFORGE_TFLITE_FP32_V1",
         "layout": "NHWC",
@@ -138,7 +150,10 @@ def _run_fixture_convert(req: StageWorkerRequest, raw_onnx: bytes, log_path: Pat
 
     _append_log(
         log_path,
-        f"onnx_to_tflite_fp32 passed: layout=NHWC max_abs_diff={max_abs:.6e} threshold={req.parity_atol}",
+        (
+            f"onnx_to_tflite_fp32 passed: layout=NHWC "
+            f"max_abs_diff={max_abs:.6e} threshold={req.parity_atol}"
+        ),
     )
     _emit(
         "result",
@@ -157,7 +172,7 @@ def _run_fixture_convert(req: StageWorkerRequest, raw_onnx: bytes, log_path: Pat
 
 def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_path: Path) -> int:
     tf, onnx2tf, ort = stack
-    import numpy as np  # type: ignore[import-not-found]
+    import numpy as np
 
     onnx_path = Path(req.input_artifact_path or "")
     out_tflite_path = Path(req.output_artifact_path)
@@ -169,7 +184,9 @@ def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_pa
         output_folder_path=str(work_dir),
         non_verbose=True,
     )
-    produced_tflites = sorted(work_dir.glob("*_float32.tflite")) or sorted(work_dir.glob("*.tflite"))
+    produced_tflites = sorted(work_dir.glob("*_float32.tflite")) or sorted(
+        work_dir.glob("*.tflite")
+    )
     if not produced_tflites:
         raise FileNotFoundError("onnx2tf completed without producing a FP32 .tflite file")
     atomic_write_bytes(out_tflite_path, produced_tflites[0].read_bytes())
@@ -228,7 +245,10 @@ def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_pa
                 "op_name_if_known": None,
                 "message": diag,
                 "log_excerpt": diag,
-                "remediation": "Check onnx2tf layout transposition or increase export.parity_atol if appropriate.",
+                "remediation": (
+                    "Check onnx2tf layout transposition or increase "
+                    "export.parity_atol if appropriate."
+                ),
             },
         )
         return 1
@@ -271,7 +291,10 @@ def main(argv: list[str] | None = None) -> int:
                 "op_name_if_known": None,
                 "message": msg,
                 "log_excerpt": msg,
-                "remediation": "Provision the tf-convert venv matching toolchain.lock and set EDGEFORGE_TF_CONVERT_PYTHON.",
+                "remediation": (
+                    "Provision the tf-convert venv matching toolchain.lock and "
+                    "set EDGEFORGE_TF_CONVERT_PYTHON."
+                ),
             },
         )
         return 1

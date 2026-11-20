@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import json
 import math
-from pathlib import Path
 import random
+from pathlib import Path
 from typing import Any
 
 
 def build_deterministic_tiny_cnn_weights(seed: int = 7) -> dict[str, Any]:
     """Synthesize deterministic weights for the tiny purpose-built CI CNN fixture."""
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - deterministic non-crypto fixture weights
     # Conv2d: 8 output channels, 3 input channels, 3x3 kernel (O, I, KH, KW)
     conv_w = [
         [
@@ -153,8 +153,8 @@ def eval_tiny_cnn_nhwc(
 
 def build_mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
     """Construct PyTorch MobileNetV2 (width_mult=0.35) for 96x96 classification."""
-    import torch  # type: ignore[import-not-found]
-    import torchvision.models as tv_models  # type: ignore[import-not-found]
+    import torch
+    import torchvision.models as tv_models
 
     model = tv_models.mobilenet_v2(weights=None, width_mult=0.35, num_classes=num_classes)
     state = torch.load(weights_path, map_location="cpu", weights_only=True)
@@ -167,8 +167,8 @@ def build_mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
 
 def build_tiny_cnn_torch_module(weights_path: Path) -> Any:
     """Construct a PyTorch nn.Module matching tiny_cnn_v1 weights when torch is installed."""
-    import torch  # type: ignore[import-not-found]
-    import torch.nn as nn  # type: ignore[import-not-found]
+    import torch
+    import torch.nn as nn
 
     weights = load_tiny_cnn_weights(weights_path)
 

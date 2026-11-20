@@ -5,9 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import tempfile
+from pathlib import Path
 from typing import Any
 
 from edgeforge_core.provenance import ArtifactDigest
@@ -116,7 +116,9 @@ class ArtifactStore:
             atomic_copy_file(src_path, blob_path)
         return sha256, size_bytes, blob_path
 
-    def store_stage_output(self, src_tmp_path: Path, logical_name: str, dest_path: Path) -> ArtifactDigest:
+    def store_stage_output(
+        self, src_tmp_path: Path, logical_name: str, dest_path: Path
+    ) -> ArtifactDigest:
         """Promote a temporary stage artifact into CAS and its run destination atomically."""
         sha256, size_bytes, _ = self.put_file_in_cas(src_tmp_path)
         atomic_copy_file(src_tmp_path, dest_path)
@@ -165,7 +167,9 @@ class ArtifactStore:
             "tool_versions": tool_versions,
             "seed": seed,
         }
-        encoded = json.dumps(canonical_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        encoded = json.dumps(canonical_payload, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
         return compute_bytes_sha256(encoded)
 
     def lookup_stage_cache(self, stage_input_hash: str) -> dict[str, Any] | None:

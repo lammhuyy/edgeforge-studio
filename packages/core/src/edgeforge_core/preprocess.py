@@ -6,9 +6,9 @@ import array
 import ast
 import json
 import math
-from pathlib import Path
 import random
 import struct
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,7 +17,7 @@ from edgeforge_core.manifest import PreprocessSpec, ZooModelManifest
 from edgeforge_core.provenance import SAFE_ID_PATTERN, SEMVER_PATTERN
 
 try:
-    import numpy as _np  # type: ignore[import-not-found]
+    import numpy as _np
 except ImportError:
     _np = None  # type: ignore[assignment]
 
@@ -70,7 +70,7 @@ class ToleranceSpec(BaseModel):
 
 
 class GoldenPreprocessVector(BaseModel):
-    """Golden preprocessing vector conforming to contracts/golden-vectors/preprocess-vector.schema.json."""
+    """Golden preprocessing vector matching preprocess-vector.schema.json."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -167,9 +167,8 @@ def _resize_bilinear(
                 v01 = image[y0][x1][c]
                 v10 = image[y1][x0][c]
                 v11 = image[y1][x1][c]
-                val = (
-                    (1.0 - wy) * ((1.0 - wx) * v00 + wx * v01)
-                    + wy * ((1.0 - wx) * v10 + wx * v11)
+                val = (1.0 - wy) * ((1.0 - wx) * v00 + wx * v01) + wy * (
+                    (1.0 - wx) * v10 + wx * v11
                 )
                 px.append(val)
             row.append(px)
@@ -223,12 +222,8 @@ def preprocess_image_hwc(
         resized = _resize_bilinear(colored, target_height, target_width)
 
     channels = len(resized[0][0])
-    means = (
-        preprocess.mean * channels if len(preprocess.mean) == 1 else preprocess.mean
-    )
-    stds = (
-        preprocess.std * channels if len(preprocess.std) == 1 else preprocess.std
-    )
+    means = preprocess.mean * channels if len(preprocess.mean) == 1 else preprocess.mean
+    stds = preprocess.std * channels if len(preprocess.std) == 1 else preprocess.std
     scale = preprocess.scale
 
     normalized: list[list[list[float]]] = []
@@ -272,9 +267,10 @@ def generate_parity_samples_nhwc(
 ) -> tuple[tuple[int, int, int, int], list[float]]:
     """Generate `count` deterministic preprocessed NHWC float32 parity samples."""
     _, height, width, channels = manifest.input.shape
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - deterministic non-crypto test/parity samples
     flat_data: list[float] = []
-    src_order = "RGB" if manifest.preprocess.color_order == "NONE" else manifest.preprocess.color_order
+    color_order = manifest.preprocess.color_order
+    src_order = "RGB" if color_order == "NONE" else color_order
 
     for _ in range(count):
         raw_img = [
@@ -301,7 +297,9 @@ def save_npy_float32(path: Path, shape: tuple[int, ...], flat_values: list[float
     for dim in shape:
         expected_len *= dim
     if len(flat_values) != expected_len:
-        raise ValueError(f"Expected {expected_len} elements for shape {shape}, got {len(flat_values)}")
+        raise ValueError(
+            f"Expected {expected_len} elements for shape {shape}, got {len(flat_values)}"
+        )
 
     shape_repr = f"({shape[0]},)" if len(shape) == 1 else str(shape)
     header_str = f"{{'descr': '<f4', 'fortran_order': False, 'shape': {shape_repr}, }}"
@@ -333,7 +331,8 @@ def load_npy_float32(path: Path) -> tuple[tuple[int, ...], list[float]]:
         header_start = 12
     else:
         raise ValueError(f"Unsupported .npy version {major} in {path}")
-    header_dict = ast.literal_eval(raw[header_start : header_start + header_len].decode("latin1").strip())
+    header_str = raw[header_start : header_start + header_len].decode("latin1").strip()
+    header_dict = ast.literal_eval(header_str)
     shape = tuple(int(d) for d in header_dict["shape"])
     arr_f32 = array.array("f")
     arr_f32.frombytes(raw[header_start + header_len :])

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -128,7 +128,7 @@ def run_stage_worker(
     env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing_pp}" if existing_pp else src_dir
 
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603 - explicit arg list with shell=False
             cmd,
             shell=False,
             capture_output=True,
@@ -169,7 +169,10 @@ def run_stage_worker(
         op_name = op_name_raw if isinstance(op_name_raw, str) and op_name_raw else None
         remediation = str(
             payload.get("remediation")
-            or f"Inspect {request.stage} stage logs and resolve unsupported operator or parity drift."
+            or (
+                f"Inspect {request.stage} stage logs and resolve "
+                "unsupported operator or parity drift."
+            )
         )
         raise EdgeForgeConvertError(
             build_stage_failure_error(

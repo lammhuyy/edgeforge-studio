@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
+import shutil
 import subprocess
-from typing import Any, Literal
 import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -98,7 +99,9 @@ class RerunComparison(BaseModel):
         if self.output_hashes_matched and self.mismatched_files:
             raise ValueError("mismatched_files must be empty when output_hashes_matched is True")
         if not self.output_hashes_matched and not self.mismatched_files:
-            raise ValueError("mismatched_files must be non-empty when output_hashes_matched is False")
+            raise ValueError(
+                "mismatched_files must be non-empty when output_hashes_matched is False"
+            )
         return self
 
 
@@ -142,12 +145,12 @@ class RunStageManifest(BaseModel):
 
 def utc_now_iso() -> str:
     """Return current UTC timestamp formatted as RFC 3339 / ISO-8601 Z."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def generate_run_id() -> str:
     """Generate a unique safe run identifier."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     suffix = uuid.uuid4().hex[:6]
     return f"run_{stamp}_{suffix}"
 
@@ -175,30 +178,32 @@ def detect_git_provenance(cwd: Path | None = None) -> GitProvenance:
     git_root = _find_git_root(search_dir) or search_dir
     env = dict(os.environ)
     env["GIT_DISCOVERY_ACROSS_FILESYSTEM"] = "1"
-    try:
-        sha_res = subprocess.run(
-            ["git", "-C", str(git_root), "rev-parse", "HEAD"],
-            shell=False,
-            capture_output=True,
-            text=True,
-            env=env,
-            check=False,
-        )
-        if sha_res.returncode == 0:
-            commit_sha = sha_res.stdout.strip().lower()
-            if len(commit_sha) >= 7:
-                status_res = subprocess.run(
-                    ["git", "-C", str(git_root), "status", "--porcelain"],
-                    shell=False,
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                    check=False,
-                )
-                dirty = bool(status_res.stdout.strip()) if status_res.returncode == 0 else True
-                return GitProvenance(commit_sha=commit_sha, dirty=dirty)
-    except OSError:
-        pass
+    git_exe = shutil.which("git")
+    if git_exe:
+        try:
+            sha_res = subprocess.run(  # noqa: S603 - explicit git executable + arg list
+                [git_exe, "-C", str(git_root), "rev-parse", "HEAD"],
+                shell=False,
+                capture_output=True,
+                text=True,
+                env=env,
+                check=False,
+            )
+            if sha_res.returncode == 0:
+                commit_sha = sha_res.stdout.strip().lower()
+                if len(commit_sha) >= 7:
+                    status_res = subprocess.run(  # noqa: S603 - explicit git executable + arg list
+                        [git_exe, "-C", str(git_root), "status", "--porcelain"],
+                        shell=False,
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                        check=False,
+                    )
+                    dirty = bool(status_res.stdout.strip()) if status_res.returncode == 0 else True
+                    return GitProvenance(commit_sha=commit_sha, dirty=dirty)
+        except OSError:
+            pass
     fallback_sha = hashlib.sha256(str(search_dir).encode("utf-8")).hexdigest()[:40]
     return GitProvenance(commit_sha=fallback_sha, dirty=True)
 

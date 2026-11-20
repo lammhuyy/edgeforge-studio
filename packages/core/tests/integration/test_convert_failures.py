@@ -58,7 +58,7 @@ def test_broken_models_emit_actionable_errors_and_leave_zero_partial_artifacts(
     expected_op: str | None,
     expected_msg_part: str,
 ) -> None:
-    """Deliberately broken models fail with StructuredError, zero tracebacks, and zero partial blobs."""
+    """Broken models fail with StructuredError, zero tracebacks, and zero partial blobs."""
     write_test_manifest(
         zoo_dir=tiny_cnn_env.zoo_dir,
         model_id=model_id,

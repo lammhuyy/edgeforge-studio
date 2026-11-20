@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from referencing import Registry
@@ -45,7 +45,7 @@ def test_preprocess_matches_golden_vectors(
     vector_path: Path,
     contracts_registry: Registry[Any],
 ) -> None:
-    """Single manifest-driven preprocessing matches every golden preprocess-vector within tolerance."""
+    """Single preprocessing path matches every golden preprocess-vector within tolerance."""
     raw = json.loads(vector_path.read_text(encoding="utf-8"))
     validate_against_contract_schema(
         raw,
@@ -86,7 +86,7 @@ def test_preprocess_matches_golden_vectors(
                 "framework": "pytorch",
                 "entrypoint": "edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
                 "weights": {
-                    "location": "/tmp/w.pt",
+                    "location": "/var/lib/edgeforge/weights/w.pt",
                     "location_type": "local_path",
                     "sha256": None,
                     "committed_to_repo": False,
@@ -108,8 +108,18 @@ def test_preprocess_matches_golden_vectors(
             },
             "output": {"kind": "logits", "num_classes": 2, "labels": ["a", "b"]},
             "datasets": {
-                "calibration": {"path": "/tmp/ds", "split": "train", "count": 1, "seed": 0},
-                "evaluation": {"path": "/tmp/ds", "split": "val", "count": 1, "seed": 0},
+                "calibration": {
+                    "path": "/var/lib/edgeforge/ds",
+                    "split": "train",
+                    "count": 1,
+                    "seed": 0,
+                },
+                "evaluation": {
+                    "path": "/var/lib/edgeforge/ds",
+                    "split": "val",
+                    "count": 1,
+                    "seed": 0,
+                },
             },
             "metrics": ["top1"],
             "quantization": {"default_modes": ["fp32"], "io_type": "float32"},
@@ -132,9 +142,14 @@ def test_preprocess_supports_resize_and_color_modes() -> None:
         [[10, 20, 30], [40, 50, 60]],
         [[70, 80, 90], [100, 110, 120]],
     ]
-    for mode in ("bilinear", "nearest", "letterbox"):
+    modes: tuple[Literal["bilinear", "nearest", "letterbox"], ...] = (
+        "bilinear",
+        "nearest",
+        "letterbox",
+    )
+    for mode in modes:
         spec = PreprocessSpec(
-            resize_mode=mode,  # type: ignore[arg-type]
+            resize_mode=mode,
             keep_aspect=(mode == "letterbox"),
             color_order="RGB",
             mean=[0.0, 0.0, 0.0],

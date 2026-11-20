@@ -39,7 +39,7 @@ _OP_PATTERNS: tuple[re.Pattern[str], ...] = (
 
 
 class StructuredError(BaseModel):
-    """Actionable failure payload conforming to contracts/core-facade/structured-error.schema.json."""
+    """Actionable failure payload matching structured-error.schema.json."""
 
     model_config = ConfigDict(extra="forbid")
 

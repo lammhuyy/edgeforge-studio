@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator
 import pytest
+import yaml
+from jsonschema import Draft202012Validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
-import yaml
 
 from edgeforge_core.store import compute_sha256
 from edgeforge_core.zoo.entrypoints import build_deterministic_tiny_cnn_weights
@@ -112,13 +112,13 @@ def write_test_manifest(
         },
         "datasets": {
             "calibration": {
-                "path": "/tmp/edgeforge_test_ds",
+                "path": "/var/lib/edgeforge/test_ds",
                 "split": "train",
                 "count": 16,
                 "seed": 42,
             },
             "evaluation": {
-                "path": "/tmp/edgeforge_test_ds",
+                "path": "/var/lib/edgeforge/test_ds",
                 "split": "val",
                 "count": 16,
                 "seed": 42,

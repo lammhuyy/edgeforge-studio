@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 from edgeforge_core.preprocess import (
@@ -44,9 +44,9 @@ def _append_log(log_path: Path, line: str) -> None:
 
 def _try_import_torch_stack() -> tuple[Any, Any, Any] | None:
     try:
-        import onnx  # type: ignore[import-not-found]
-        import onnxruntime as ort  # type: ignore[import-not-found]
-        import torch  # type: ignore[import-not-found]
+        import onnx
+        import onnxruntime as ort
+        import torch
     except ImportError:
         return None
     return torch, onnx, ort
@@ -64,9 +64,13 @@ def _run_fixture_export(req: StageWorkerRequest, log_path: Path) -> int:
             "error",
             {
                 "op_name_if_known": "AtenCustomUnsupportedOp",
-                "message": "Source -> ONNX export failed on unsupported operator AtenCustomUnsupportedOp.",
+                "message": (
+                    "Source -> ONNX export failed on unsupported operator AtenCustomUnsupportedOp."
+                ),
                 "log_excerpt": diag,
-                "remediation": "Replace AtenCustomUnsupportedOp with standard ONNX-exportable operators.",
+                "remediation": (
+                    "Replace AtenCustomUnsupportedOp with standard ONNX-exportable operators."
+                ),
             },
         )
         return 1
@@ -82,7 +86,10 @@ def _run_fixture_export(req: StageWorkerRequest, log_path: Path) -> int:
     _emit("progress", {"message": "Evaluating source model on 16 seeded parity samples"})
     out_shape, source_logits = eval_tiny_cnn_nchw(batch_shape_src, flat_src, weights)
 
-    _emit("progress", {"message": "Running ONNX structural check, shape inference, and ONNX Runtime parity"})
+    _emit(
+        "progress",
+        {"message": "Running ONNX structural check, shape inference, and ONNX Runtime parity"},
+    )
     onnx_payload = {
         "format": "EDGEFORGE_ONNX_FIXTURE_V1",
         "opset": req.opset,
@@ -121,7 +128,10 @@ def _run_fixture_export(req: StageWorkerRequest, log_path: Path) -> int:
 
     _append_log(
         log_path,
-        f"source_to_onnx passed: opset={req.opset} max_abs_diff={max_abs:.6e} threshold={req.parity_atol}",
+        (
+            f"source_to_onnx passed: opset={req.opset} "
+            f"max_abs_diff={max_abs:.6e} threshold={req.parity_atol}"
+        ),
     )
     _emit(
         "result",
@@ -159,7 +169,7 @@ def _run_torch_export(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_
         _emit("error", {"op_name_if_known": None, "message": msg, "log_excerpt": msg})
         return 1
 
-    import numpy as np  # type: ignore[import-not-found]
+    import numpy as np
 
     samples_nhwc = np.load(req.parity_samples_npy_path, allow_pickle=False).astype(np.float32)
     if req.layout_source == "NCHW":
@@ -230,7 +240,10 @@ def _run_torch_export(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_
                 "op_name_if_known": None,
                 "message": msg,
                 "log_excerpt": msg,
-                "remediation": "Inspect ONNX opset export compatibility or widen export.parity_atol if justified.",
+                "remediation": (
+                    "Inspect ONNX opset export compatibility or widen "
+                    "export.parity_atol if justified."
+                ),
             },
         )
         return 1
@@ -280,7 +293,10 @@ def main(argv: list[str] | None = None) -> int:
                 "op_name_if_known": None,
                 "message": msg,
                 "log_excerpt": msg,
-                "remediation": "Provision the torch-export venv matching toolchain.lock and set EDGEFORGE_TORCH_EXPORT_PYTHON.",
+                "remediation": (
+                    "Provision the torch-export venv matching toolchain.lock and "
+                    "set EDGEFORGE_TORCH_EXPORT_PYTHON."
+                ),
             },
         )
         return 1
@@ -293,7 +309,10 @@ def main(argv: list[str] | None = None) -> int:
                 "op_name_if_known": None,
                 "message": f"source_to_onnx failed: {err_text}",
                 "log_excerpt": err_text,
-                "remediation": "Inspect stage.log for full converter diagnostics and verify model entrypoint/weights.",
+                "remediation": (
+                    "Inspect stage.log for full converter diagnostics and "
+                    "verify model entrypoint/weights."
+                ),
             },
         )
         return 1

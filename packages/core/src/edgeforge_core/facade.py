@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Any
 
 from edgeforge_core import __version__ as CORE_VERSION
@@ -45,8 +45,13 @@ def run_stage(
 
     err = build_stage_failure_error(
         stage="convert",
-        message=f"Unsupported or unimplemented stage {stage!r} in edgeforge_core 001-convert-zoo-fp32.",
-        remediation="Run stage='convert' for FP32 conversion; downstream stages are implemented in subsequent features.",
+        message=(
+            f"Unsupported or unimplemented stage {stage!r} in edgeforge_core 001-convert-zoo-fp32."
+        ),
+        remediation=(
+            "Run stage='convert' for FP32 conversion; "
+            "downstream stages are implemented in subsequent features."
+        ),
     )
     return {
         "schema_version": "1.1.0",
@@ -105,7 +110,9 @@ def get_evaluation(model_id: str, run_id: str) -> dict[str, Any]:
         build_stage_failure_error(
             stage="evaluate",
             message=f"Evaluation report not found for {model_id}/{run_id}.",
-            remediation="Run the evaluate stage once implemented before requesting evaluation.json.",
+            remediation=(
+                "Run the evaluate stage once implemented before requesting evaluation.json."
+            ),
         )
     )
 

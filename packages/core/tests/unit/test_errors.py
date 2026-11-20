@@ -19,7 +19,10 @@ from edgeforge_core.errors import (
         ("onnx2tf: ERROR node=/act/HardSwish op_type=HardSwish failed", "HardSwish"),
         ("RuntimeError: Unsupported ONNX operator: GatherElements", "GatherElements"),
         ("Exporting the operator AtenCustomOp to ONNX opset 17 is not supported", "AtenCustomOp"),
-        ("profile.py: op[14] builtin=RESIZE_NEAREST_NEIGHBOR version=3 -> UNSUPPORTED", "RESIZE_NEAREST_NEIGHBOR"),
+        (
+            "profile.py: op[14] builtin=RESIZE_NEAREST_NEIGHBOR version=3 -> UNSUPPORTED",
+            "RESIZE_NEAREST_NEIGHBOR",
+        ),
         ("TFLITE_CUSTOM_OP=CustomFoo unsupported", "CustomFoo"),
         ("Generic converter exit code 1 with no operator name", None),
     ],

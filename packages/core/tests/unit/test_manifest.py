@@ -23,7 +23,7 @@ def _base_manifest_dict() -> dict[str, Any]:
             "framework": "pytorch",
             "entrypoint": "edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
             "weights": {
-                "location": "/tmp/weights.pt",
+                "location": "/var/lib/edgeforge/weights/weights.pt",
                 "location_type": "local_path",
                 "sha256": None,
                 "committed_to_repo": False,
@@ -41,8 +41,18 @@ def _base_manifest_dict() -> dict[str, Any]:
         },
         "output": {"kind": "logits", "num_classes": 4, "labels": ["a", "b", "c", "d"]},
         "datasets": {
-            "calibration": {"path": "/tmp/ds", "split": "train", "count": 16, "seed": 42},
-            "evaluation": {"path": "/tmp/ds", "split": "val", "count": 16, "seed": 42},
+            "calibration": {
+                "path": "/var/lib/edgeforge/ds",
+                "split": "train",
+                "count": 16,
+                "seed": 42,
+            },
+            "evaluation": {
+                "path": "/var/lib/edgeforge/ds",
+                "split": "val",
+                "count": 16,
+                "seed": 42,
+            },
         },
         "metrics": ["top1"],
         "quantization": {"default_modes": ["fp32"], "io_type": "float32"},
@@ -67,13 +77,19 @@ def test_default_parity_atol_when_omitted(tmp_path: Path) -> None:
     ("mutator", "expected_fragment"),
     [
         (lambda d: d["source"].pop("license"), "source.license"),
-        (lambda d: d["source"]["weights"].__setitem__("committed_to_repo", True), "committed_to_repo"),
+        (
+            lambda d: d["source"]["weights"].__setitem__("committed_to_repo", True),
+            "committed_to_repo",
+        ),
         (
             lambda d: d["datasets"]["evaluation"].__setitem__("split", "train"),
             "disjoint",
         ),
         (
-            lambda d: (d["datasets"]["calibration"].pop("split"), d["datasets"]["evaluation"].pop("split")),
+            lambda d: (
+                d["datasets"]["calibration"].pop("split"),
+                d["datasets"]["evaluation"].pop("split"),
+            ),
             "disjoint",
         ),
         (lambda d: d["export"].__setitem__("parity_atol", 0.0), "parity_atol"),

@@ -11,7 +11,7 @@ from tests.conftest import TinyCnnWorkspace
 
 
 def test_tiny_cnn_end_to_end_conversion_human_and_json(tiny_cnn_env: TinyCnnWorkspace) -> None:
-    """Runs Source -> ONNX -> TFLite FP32, validates 16-sample parity, CAS integrity, and CLI outputs."""
+    """Runs Source -> ONNX -> TFLite FP32 with parity checks, CAS integrity, and CLI output."""
     code, stdout, stderr = invoke_cli(
         [
             "convert",

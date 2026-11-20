@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from edgeforge_core.errors import EdgeForgeConvertError, build_stage_failure_error
 from edgeforge_core.provenance import (
@@ -169,7 +169,7 @@ class ExportSpec(BaseModel):
 
 
 class ZooModelManifest(BaseModel):
-    """Typed zoo model manifest conforming to contracts/zoo-manifest/schemas/model-manifest.schema.json."""
+    """Typed zoo model manifest matching model-manifest.schema.json."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -201,11 +201,13 @@ class ZooModelManifest(BaseModel):
         channels = self.input.shape[3]
         if len(self.preprocess.mean) not in (1, channels):
             raise ValueError(
-                f"preprocess.mean length ({len(self.preprocess.mean)}) must be 1 or match input channels ({channels})"
+                f"preprocess.mean length ({len(self.preprocess.mean)}) "
+                f"must be 1 or match input channels ({channels})"
             )
         if len(self.preprocess.std) not in (1, channels):
             raise ValueError(
-                f"preprocess.std length ({len(self.preprocess.std)}) must be 1 or match input channels ({channels})"
+                f"preprocess.std length ({len(self.preprocess.std)}) "
+                f"must be 1 or match input channels ({channels})"
             )
         return self
 
@@ -243,7 +245,10 @@ def load_zoo_manifest(manifest_path: Path) -> ZooModelManifest:
                 stage="zoo",
                 message=f"Invalid zoo manifest {manifest_path.name}: {summary}",
                 raw_log=summary,
-                remediation="Fix the invalid manifest fields reported above per contracts/zoo-manifest/schemas/model-manifest.schema.json.",
+                remediation=(
+                    "Fix the invalid manifest fields reported above per "
+                    "contracts/zoo-manifest/schemas/model-manifest.schema.json."
+                ),
             )
         ) from exc
 
@@ -286,7 +291,10 @@ def load_zoo_model_by_id(
                     raise EdgeForgeConvertError(
                         build_stage_failure_error(
                             stage="zoo",
-                            message=f"Manifest file {direct.name} declares id={manifest.id!r}, expected {model_id!r}.",
+                            message=(
+                                f"Manifest file {direct.name} declares id={manifest.id!r}, "
+                                f"expected {model_id!r}."
+                            ),
                             remediation="Align the manifest id field with the requested model_id.",
                         )
                     )
@@ -306,6 +314,8 @@ def load_zoo_model_by_id(
         build_stage_failure_error(
             stage="zoo",
             message=f"Unknown zoo model {model_id!r}. Available models: {available_str}.",
-            remediation=f"Use a valid model_id ({available_str}) or add a valid YAML manifest under {root}.",
+            remediation=(
+                f"Use a valid model_id ({available_str}) or add a valid YAML manifest under {root}."
+            ),
         )
     )

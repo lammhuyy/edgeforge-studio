@@ -54,6 +54,20 @@ strict = true
 warn_unused_configs = true
 mypy_path = ["src"]
 
+[[tool.mypy.overrides]]
+module = [
+    "torch",
+    "torch.nn",
+    "torchvision",
+    "torchvision.*",
+    "onnx",
+    "onnxruntime",
+    "tensorflow",
+    "onnx2tf",
+    "jsonschema",
+]
+ignore_missing_imports = true
+
 [tool.ruff]
 target-version = "py311"
 line-length = 100
@@ -62,3 +76,6 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 ignore = ["S101"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["edgeforge_core", "tests"]

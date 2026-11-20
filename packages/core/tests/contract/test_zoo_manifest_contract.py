@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from referencing import Registry
 import yaml
+from referencing import Registry
 
 from edgeforge_core.errors import EdgeForgeConvertError
 from edgeforge_core.manifest import load_zoo_manifest
@@ -74,7 +74,7 @@ def test_curated_mobilenetv2_and_keras_manifest_conform(
             "framework": "keras",
             "entrypoint": "edgeforge_core.zoo.entrypoints:dscnn_keras",
             "weights": {
-                "location": "/tmp/weights/dscnn.keras",
+                "location": "/var/lib/edgeforge/weights/dscnn.keras",
                 "location_type": "local_path",
                 "sha256": None,
                 "committed_to_repo": False,
@@ -92,8 +92,18 @@ def test_curated_mobilenetv2_and_keras_manifest_conform(
         },
         "output": {"kind": "logits", "num_classes": 2, "labels": ["yes", "no"]},
         "datasets": {
-            "calibration": {"path": "/tmp/ds", "split": "train", "count": 10, "seed": 1},
-            "evaluation": {"path": "/tmp/ds", "split": "val", "count": 10, "seed": 1},
+            "calibration": {
+                "path": "/var/lib/edgeforge/ds",
+                "split": "train",
+                "count": 10,
+                "seed": 1,
+            },
+            "evaluation": {
+                "path": "/var/lib/edgeforge/ds",
+                "split": "val",
+                "count": 10,
+                "seed": 1,
+            },
         },
         "metrics": ["audio_top1"],
         "quantization": {"default_modes": ["fp32"], "io_type": "float32"},

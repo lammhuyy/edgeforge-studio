@@ -15,7 +15,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 @pytest.mark.gpu
 @pytest.mark.slow
 def test_mobilenetv2_035_96_full_conversion_and_parity(tmp_path: Path) -> None:
-    """Verify real mobilenetv2_035_96 (alpha=0.35, 96x96 NCHW -> NHWC) conversion and 16-sample parity."""
+    """Verify real mobilenetv2_035_96 (0.35x, 96x96 NCHW -> NHWC) conversion and parity."""
     manifest, _ = load_zoo_model_by_id("mobilenetv2_035_96")
     assert manifest.input.shape == [1, 96, 96, 3]
     assert manifest.input.layout_source == "NCHW"
@@ -28,4 +28,5 @@ def test_mobilenetv2_035_96_full_conversion_and_parity(tmp_path: Path) -> None:
     )
     assert env.ok is True, env.error
     assert env.data is not None
-    assert env.data.manifest.parameters["parity_summary"]["onnx_vs_tflite_fp32_max_abs_diff"] <= manifest.export.parity_atol
+    max_diff = env.data.manifest.parameters["parity_summary"]["onnx_vs_tflite_fp32_max_abs_diff"]
+    assert max_diff <= manifest.export.parity_atol

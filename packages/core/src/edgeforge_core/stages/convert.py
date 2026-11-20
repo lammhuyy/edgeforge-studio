@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 import time
+from pathlib import Path
 from typing import Any
 
 from edgeforge_core import __version__ as CORE_VERSION
@@ -56,7 +55,9 @@ def _resolve_weights_path(
                 build_stage_failure_error(
                     stage="zoo",
                     message=f"Local model weights not found at {weights_spec.location!r}.",
-                    remediation="Ensure the configured weights file exists locally before running convert.",
+                    remediation=(
+                        "Ensure the configured weights file exists locally before running convert."
+                    ),
                 )
             )
     else:
@@ -69,14 +70,15 @@ def _resolve_weights_path(
         ]
         resolved = next((p for p in candidates if p.is_file()), None)
         if resolved is None:
+            dest_name = cache_dir / Path(weights_spec.location).name
             raise EdgeForgeConvertError(
                 build_stage_failure_error(
                     stage="zoo",
                     message=(
-                        f"Pretrained weights for {manifest.id!r} are not cached locally under {cache_dir}."
+                        f"Pretrained weights for {manifest.id!r} are not cached under {cache_dir}."
                     ),
                     remediation=(
-                        f"Download weights from {weights_spec.location} into {cache_dir / Path(weights_spec.location).name} "
+                        f"Download weights from {weights_spec.location} into {dest_name} "
                         "before running offline conversion."
                     ),
                 )
@@ -91,7 +93,9 @@ def _resolve_weights_path(
                     f"Weights SHA-256 mismatch for {resolved.name}: "
                     f"expected {weights_spec.sha256}, got {actual_sha}."
                 ),
-                remediation="Re-download or regenerate the model weights matching source.weights.sha256.",
+                remediation=(
+                    "Re-download or regenerate the model weights matching source.weights.sha256."
+                ),
             )
         )
     return resolved
@@ -128,7 +132,7 @@ def run_convert_stage(
     torch_python: str | None = None,
     tf_python: str | None = None,
 ) -> ConvertCliEnvelope:
-    """Execute Source -> ONNX -> TFLite FP32 conversion with parity validation and atomic artifacts."""
+    """Execute Source -> ONNX -> TFLite FP32 conversion with parity validation and CAS output."""
     ws_root = (workspace_root or PACKAGE_ROOT).resolve()
     art_root = (artifacts_root or (ws_root / "artifacts")).resolve()
     store = ArtifactStore(art_root, workspace_root=ws_root)
@@ -155,7 +159,7 @@ def run_convert_stage(
             size_bytes=weights_path.stat().st_size,
         )
 
-        # Prepare deterministic 16-sample parity batch using single manifest-driven preprocessing path
+        # Prepare 16-sample parity batch via the single manifest-driven preprocessing path
         run_root = art_root / manifest.id / active_run_id
         tmp_dir = run_root / ".tmp"
         tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -172,7 +176,10 @@ def run_convert_stage(
         s1_manifest_dest = s1_dir / "manifest.json"
         s1_ref_outputs_tmp = tmp_dir / "source_to_onnx_outputs.npy"
 
-        s1_lock_versions = {"edgeforge_core": CORE_VERSION, **lock.environments["torch-export"].packages}
+        s1_lock_versions = {
+            "edgeforge_core": CORE_VERSION,
+            **lock.environments["torch-export"].packages,
+        }
         s1_cache_key = store.compute_stage_input_hash(
             stage="source_to_onnx",
             model_id=manifest.id,
@@ -225,8 +232,11 @@ def run_convert_stage(
                 python_executable=torch_python,
             )
             onnx_digest = store.store_stage_output(s1_onnx_tmp, "onnx", s1_onnx_dest)
-            s1_parity_digest = store.store_stage_output(s1_parity_tmp, "parity_report", s1_parity_dest)
-            worker_versions = {str(k): str(v) for k, v in (res1.payload.get("tool_versions") or {}).items()}
+            s1_parity_digest = store.store_stage_output(
+                s1_parity_tmp, "parity_report", s1_parity_dest
+            )
+            raw_versions1 = res1.payload.get("tool_versions") or {}
+            worker_versions = {str(k): str(v) for k, v in raw_versions1.items()}
             s1_tool_versions = {"edgeforge_core": CORE_VERSION, **worker_versions}
             s1_cache_hit = False
             store.save_stage_cache(
@@ -234,7 +244,10 @@ def run_convert_stage(
                 {
                     "stage": "source_to_onnx",
                     "tool_versions": s1_tool_versions,
-                    "outputs": [onnx_digest.model_dump(mode="json"), s1_parity_digest.model_dump(mode="json")],
+                    "outputs": [
+                        onnx_digest.model_dump(mode="json"),
+                        s1_parity_digest.model_dump(mode="json"),
+                    ],
                 },
             )
 
@@ -271,7 +284,10 @@ def run_convert_stage(
         s2_parity_dest = s2_dir / "parity_report.json"
         s2_manifest_dest = s2_dir / "manifest.json"
 
-        s2_lock_versions = {"edgeforge_core": CORE_VERSION, **lock.environments["tf-convert"].packages}
+        s2_lock_versions = {
+            "edgeforge_core": CORE_VERSION,
+            **lock.environments["tf-convert"].packages,
+        }
         s2_cache_key = store.compute_stage_input_hash(
             stage="onnx_to_tflite_fp32",
             model_id=manifest.id,
@@ -323,8 +339,11 @@ def run_convert_stage(
                 python_executable=tf_python,
             )
             tflite_digest = store.store_stage_output(s2_tflite_tmp, "fp32_tflite", s2_tflite_dest)
-            s2_parity_digest = store.store_stage_output(s2_parity_tmp, "parity_report", s2_parity_dest)
-            worker_versions = {str(k): str(v) for k, v in (res2.payload.get("tool_versions") or {}).items()}
+            s2_parity_digest = store.store_stage_output(
+                s2_parity_tmp, "parity_report", s2_parity_dest
+            )
+            raw_versions2 = res2.payload.get("tool_versions") or {}
+            worker_versions = {str(k): str(v) for k, v in raw_versions2.items()}
             s2_tool_versions = {"edgeforge_core": CORE_VERSION, **worker_versions}
             s2_cache_hit = False
             store.save_stage_cache(
@@ -383,8 +402,12 @@ def run_convert_stage(
             sha256=tflite_digest.sha256,
             size_bytes=tflite_digest.size_bytes,
         )
-        prior_manifest_path = _find_latest_prior_convert_manifest(art_root, manifest.id, active_run_id)
-        rerun_cmp = compute_rerun_comparison([conv_onnx_digest, conv_tflite_digest], prior_manifest_path)
+        prior_manifest_path = _find_latest_prior_convert_manifest(
+            art_root, manifest.id, active_run_id
+        )
+        rerun_cmp = compute_rerun_comparison(
+            [conv_onnx_digest, conv_tflite_digest], prior_manifest_path
+        )
 
         combined_versions = {**s1_tool_versions, **s2_tool_versions, "edgeforge_core": CORE_VERSION}
         total_duration = round(s1_duration + s2_duration, 4)

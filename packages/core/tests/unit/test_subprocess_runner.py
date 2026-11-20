@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -62,7 +62,7 @@ def test_runner_handles_crash_and_cleans_temp_outputs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Non-zero worker crash with raw stderr traceback yields actionable error and removes tmp outputs."""
+    """Worker crash with stderr traceback yields actionable error and removes tmp outputs."""
     req = _sample_request(tmp_path)
     Path(req.output_artifact_path).write_bytes(b"partial-onnx")
     Path(req.parity_report_path).write_text("partial", encoding="utf-8")

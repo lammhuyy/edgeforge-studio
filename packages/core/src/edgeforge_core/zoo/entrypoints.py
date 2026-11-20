@@ -151,7 +151,40 @@ def eval_tiny_cnn_nhwc(
     return (n, num_classes), logits
 
 
-def build_mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
+def validate_and_filter_mobilenetv2_state_dict(
+    model_shapes: dict[str, tuple[int, ...]],
+    state_shapes: dict[str, tuple[int, ...]],
+) -> tuple[list[str], list[str]]:
+    """Validate MobileNetV2 checkpoint parameter shapes against target architecture."""
+    matched_keys: list[str] = []
+    skipped_classifier_keys: list[str] = []
+    mismatched_backbone: list[str] = []
+
+    for key, target_shape in model_shapes.items():
+        if key not in state_shapes:
+            continue
+        ckpt_shape = state_shapes[key]
+        if ckpt_shape == target_shape:
+            matched_keys.append(key)
+        elif key.startswith("classifier."):
+            skipped_classifier_keys.append(key)
+        else:
+            mismatched_backbone.append(f"{key}: model={target_shape} vs checkpoint={ckpt_shape}")
+
+    if mismatched_backbone:
+        sample = "; ".join(mismatched_backbone[:3])
+        raise ValueError(
+            "Incompatible MobileNetV2 checkpoint architecture (backbone shape mismatch: "
+            f"{sample}). Ensure checkpoint matches width_mult=0.35."
+        )
+    if not matched_keys:
+        raise ValueError(
+            "No matching parameter keys found between MobileNetV2 0.35x model and checkpoint."
+        )
+    return matched_keys, skipped_classifier_keys
+
+
+def mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
     """Construct PyTorch MobileNetV2 (width_mult=0.35) for 96x96 classification."""
     import torch
     import torchvision.models as tv_models
@@ -160,9 +193,28 @@ def build_mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
     state = torch.load(weights_path, map_location="cpu", weights_only=True)
     if isinstance(state, dict) and "state_dict" in state:
         state = state["state_dict"]
-    model.load_state_dict(state, strict=False)
+    if not isinstance(state, dict):
+        raise ValueError(f"Expected state_dict mapping in checkpoint {weights_path}")
+
+    normalized_state = {str(k).removeprefix("module."): v for k, v in state.items()}
+    model_state = model.state_dict()
+    model_shapes = {k: tuple(int(d) for d in v.shape) for k, v in model_state.items()}
+    state_shapes = {
+        k: tuple(int(d) for d in v.shape)
+        for k, v in normalized_state.items()
+        if hasattr(v, "shape")
+    }
+    matched_keys, skipped_classifier = validate_and_filter_mobilenetv2_state_dict(
+        model_shapes, state_shapes
+    )
+    filtered = {k: normalized_state[k] for k in matched_keys}
+    strict_load = (not skipped_classifier) and (len(matched_keys) == len(model_state))
+    model.load_state_dict(filtered, strict=strict_load)
     model.eval()
     return model
+
+
+build_mobilenetv2_035_96 = mobilenetv2_035_96
 
 
 def build_tiny_cnn_torch_module(weights_path: Path) -> Any:

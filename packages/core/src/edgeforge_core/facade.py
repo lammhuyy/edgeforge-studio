@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
+
+from pydantic import ValidationError
 
 from edgeforge_core import __version__ as CORE_VERSION
 from edgeforge_core.errors import EdgeForgeConvertError, build_stage_failure_error
@@ -64,10 +68,7 @@ def run_stage(
 
 def list_models(*, zoo_root: Path | None = None) -> list[dict[str, Any]]:
     """Return curated zoo model summaries conforming to core-facade."""
-    try:
-        items = list_zoo_manifests(zoo_dir=zoo_root)
-    except EdgeForgeConvertError:
-        return []
+    items = list_zoo_manifests(zoo_dir=zoo_root)
     return [
         {
             "id": manifest.id,
@@ -80,25 +81,101 @@ def list_models(*, zoo_root: Path | None = None) -> list[dict[str, Any]]:
     ]
 
 
+def _probe_python_executable(exe: str, locked_python: str) -> tuple[bool, str | None, bool]:
+    exe_path = Path(exe)
+    available = exe_path.is_file() or shutil.which(exe) is not None
+    if not available:
+        return False, None, False
+    is_fallback = (
+        exe_path.resolve() == Path(sys.executable).resolve()
+        if exe_path.is_file()
+        else (exe == sys.executable)
+    )
+    version = sys.version.split()[0] if is_fallback else locked_python
+    return True, version, is_fallback
+
+
 def doctor(*, toolchain_lock_path: Path | None = None) -> dict[str, Any]:
     """Report Python runtime and isolated worker toolchain resolution."""
-    lock = load_toolchain_lock(toolchain_lock_path)
+    try:
+        lock = load_toolchain_lock(toolchain_lock_path)
+    except (OSError, json.JSONDecodeError, ValidationError) as exc:
+        err = build_stage_failure_error(
+            stage="doctor",
+            message=f"Failed loading toolchain lock: {type(exc).__name__}: {exc}",
+            raw_log=str(exc),
+            remediation="Ensure packages/core/toolchain.lock exists and matches ToolchainLock.",
+        )
+        return {
+            "schema_version": "1.1.0",
+            "command": "doctor",
+            "ok": False,
+            "data": None,
+            "error": err.model_dump(mode="json"),
+        }
+
+    torch_exe = resolve_worker_python("source_to_onnx")
+    tf_exe = resolve_worker_python("onnx_to_tflite_fp32")
+    torch_avail, torch_ver, torch_fallback = _probe_python_executable(
+        torch_exe, lock.environments["torch-export"].python_version
+    )
+    tf_avail, tf_ver, tf_fallback = _probe_python_executable(
+        tf_exe, lock.environments["tf-convert"].python_version
+    )
+
+    checks: list[dict[str, str]] = [
+        {
+            "name": "toolchain_lock",
+            "status": "ok",
+            "detail": (
+                "Loaded toolchain.lock covering environments: "
+                + ", ".join(sorted(lock.environments.keys()))
+            ),
+        },
+        {
+            "name": "torch_export_env",
+            "status": ("fail" if not torch_avail else ("warn" if torch_fallback else "ok")),
+            "detail": (
+                f"Resolved fallback interpreter ({torch_exe}); "
+                "dedicated torch-export venv not configured."
+                if torch_avail and torch_fallback
+                else (
+                    f"Resolved torch-export Python at {torch_exe}."
+                    if torch_avail
+                    else f"torch-export Python executable not found: {torch_exe}"
+                )
+            ),
+        },
+        {
+            "name": "tf_convert_env",
+            "status": ("fail" if not tf_avail else ("warn" if tf_fallback else "ok")),
+            "detail": (
+                f"Resolved fallback interpreter ({tf_exe}); "
+                "dedicated tf-convert venv not configured."
+                if tf_avail and tf_fallback
+                else (
+                    f"Resolved tf-convert Python at {tf_exe}."
+                    if tf_avail
+                    else f"tf-convert Python executable not found: {tf_exe}"
+                )
+            ),
+        },
+    ]
+    healthy = all(c["status"] != "fail" for c in checks)
+
     return {
         "schema_version": "1.1.0",
         "command": "doctor",
         "ok": True,
         "data": {
-            "healthy": True,
+            "healthy": healthy,
             "python_version": sys.version.split()[0],
             "tools": {
-                "edgeforge_core": CORE_VERSION,
-                "torch-export_python": resolve_worker_python("source_to_onnx"),
-                "tf-convert_python": resolve_worker_python("onnx_to_tflite_fp32"),
-                "lock_environments": ",".join(sorted(lock.environments.keys())),
+                "edgeforge_core": {"available": True, "version": CORE_VERSION},
+                "torch_export_python": {"available": torch_avail, "version": torch_ver},
+                "tf_convert_python": {"available": tf_avail, "version": tf_ver},
             },
-            "checks": [
-                {"name": "toolchain_lock", "ok": True, "detail": "Loaded toolchain.lock cleanly"},
-            ],
+            "checks": checks,
         },
         "error": None,
     }

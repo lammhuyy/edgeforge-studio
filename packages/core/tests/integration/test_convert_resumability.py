@@ -162,6 +162,107 @@ def test_cache_invalidation_on_seed_manifest_or_toolchain_change(
     assert sub_lock["source_to_onnx"]["cache_hit"] is True
     assert sub_lock["onnx_to_tflite_fp32"]["cache_hit"] is False
 
+    # 4. preprocess edit invalidates BOTH stage 1 and stage 2 (including parity samples)
+    m_prep = yaml.safe_load(tiny_cnn_env.manifest_path.read_text(encoding="utf-8"))
+    m_prep["preprocess"]["mean"] = [0.1, 0.1, 0.1]
+    tiny_cnn_env.manifest_path.write_text(yaml.safe_dump(m_prep, sort_keys=False), encoding="utf-8")
+    r_prep = run_convert_stage(
+        tiny_cnn_env.model_id,
+        run_id="run_inv_prep",
+        seed=42,
+        workspace_root=tiny_cnn_env.workspace_root,
+        zoo_root=tiny_cnn_env.zoo_dir,
+        artifacts_root=tiny_cnn_env.artifacts_dir,
+        toolchain_lock_path=lock_copy,
+    )
+    assert r_prep.ok is True and r_prep.data is not None
+    sub_prep = r_prep.data.manifest.parameters["sub_stages"]
+    assert sub_prep["source_to_onnx"]["cache_hit"] is False
+    assert sub_prep["onnx_to_tflite_fp32"]["cache_hit"] is False
+
+    # 5. toolchain.lock python_version bumps invalidate affected stage(s)
+    lock_py = json.loads(lock_copy.read_text(encoding="utf-8"))
+    lock_py["environments"]["tf-convert"]["python_version"] = "3.11.11"
+    lock_copy.write_text(json.dumps(lock_py, indent=2), encoding="utf-8")
+    r_tf_py = run_convert_stage(
+        tiny_cnn_env.model_id,
+        run_id="run_inv_tf_py",
+        seed=42,
+        workspace_root=tiny_cnn_env.workspace_root,
+        zoo_root=tiny_cnn_env.zoo_dir,
+        artifacts_root=tiny_cnn_env.artifacts_dir,
+        toolchain_lock_path=lock_copy,
+    )
+    assert r_tf_py.ok is True and r_tf_py.data is not None
+    sub_tf_py = r_tf_py.data.manifest.parameters["sub_stages"]
+    assert sub_tf_py["source_to_onnx"]["cache_hit"] is True
+    assert sub_tf_py["onnx_to_tflite_fp32"]["cache_hit"] is False
+
+    lock_core = json.loads(lock_copy.read_text(encoding="utf-8"))
+    lock_core["environments"]["core"]["python_version"] = "3.11.12"
+    lock_copy.write_text(json.dumps(lock_core, indent=2), encoding="utf-8")
+    r_core_py = run_convert_stage(
+        tiny_cnn_env.model_id,
+        run_id="run_inv_core_py",
+        seed=42,
+        workspace_root=tiny_cnn_env.workspace_root,
+        zoo_root=tiny_cnn_env.zoo_dir,
+        artifacts_root=tiny_cnn_env.artifacts_dir,
+        toolchain_lock_path=lock_copy,
+    )
+    assert r_core_py.ok is True and r_core_py.data is not None
+    sub_core_py = r_core_py.data.manifest.parameters["sub_stages"]
+    assert sub_core_py["source_to_onnx"]["cache_hit"] is False
+    assert sub_core_py["onnx_to_tflite_fp32"]["cache_hit"] is False
+
+
+def test_rerun_comparison_selects_latest_chronological_run(tiny_cnn_env: TinyCnnWorkspace) -> None:
+    """rerun_comparison orders prior runs chronologically by timestamp_utc, not run_id text."""
+    r_zeta = run_convert_stage(
+        tiny_cnn_env.model_id,
+        run_id="run_zeta",
+        seed=42,
+        workspace_root=tiny_cnn_env.workspace_root,
+        zoo_root=tiny_cnn_env.zoo_dir,
+        artifacts_root=tiny_cnn_env.artifacts_dir,
+    )
+    assert r_zeta.ok is True
+
+    r_alpha = run_convert_stage(
+        tiny_cnn_env.model_id,
+        run_id="run_alpha",
+        seed=42,
+        workspace_root=tiny_cnn_env.workspace_root,
+        zoo_root=tiny_cnn_env.zoo_dir,
+        artifacts_root=tiny_cnn_env.artifacts_dir,
+    )
+    assert r_alpha.ok is True
+
+    r_mid = run_convert_stage(
+        tiny_cnn_env.model_id,
+        run_id="run_mid",
+        seed=42,
+        workspace_root=tiny_cnn_env.workspace_root,
+        zoo_root=tiny_cnn_env.zoo_dir,
+        artifacts_root=tiny_cnn_env.artifacts_dir,
+    )
+    assert r_mid.ok is True and r_mid.data is not None
+    assert r_mid.data.manifest.rerun_comparison is not None
+    assert r_mid.data.manifest.rerun_comparison.reference_run_id == "run_alpha"
+
+    for stage_name in ("source_to_onnx", "onnx_to_tflite_fp32"):
+        sub_manifest = json.loads(
+            (
+                tiny_cnn_env.artifacts_dir
+                / tiny_cnn_env.model_id
+                / "run_mid"
+                / stage_name
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+        assert sub_manifest["rerun_comparison"]["reference_run_id"] == "run_alpha"
+        assert sub_manifest["rerun_comparison"]["output_hashes_matched"] is True
+
 
 def test_force_override_and_deterministic_metrics(tiny_cnn_env: TinyCnnWorkspace) -> None:
     """--force recomputes stages, preserves metrics, and populates rerun_comparison."""

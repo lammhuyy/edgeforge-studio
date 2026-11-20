@@ -115,12 +115,33 @@ class ParityReport(BaseModel):
     seed: int = Field(ge=0)
     sample_count: int = Field(default=16, ge=16, le=16)
     layout_compared: Literal["NHWC", "NCHW", "LOGITS"]
-    max_abs_diff: float = Field(ge=0.0)
-    mean_abs_diff: float = Field(ge=0.0)
-    threshold_atol: float = Field(gt=0.0)
+    max_abs_diff: float = Field(ge=0.0, allow_inf_nan=False)
+    mean_abs_diff: float = Field(ge=0.0, allow_inf_nan=False)
+    threshold_atol: float = Field(gt=0.0, allow_inf_nan=False)
     all_finite: bool
     passed: bool
     failing_sample_indices: list[int]
+
+    @model_validator(mode="after")
+    def _validate_parity_invariants(self) -> ParityReport:
+        if len(set(self.failing_sample_indices)) != len(self.failing_sample_indices):
+            raise ValueError("failing_sample_indices entries must be unique")
+        for idx in self.failing_sample_indices:
+            if idx < 0 or idx >= self.sample_count:
+                raise ValueError(
+                    f"failing_sample_indices entry {idx} must be in 0..{self.sample_count - 1}"
+                )
+        expected_passed = (
+            self.all_finite
+            and self.max_abs_diff <= self.threshold_atol
+            and len(self.failing_sample_indices) == 0
+        )
+        if self.passed != expected_passed:
+            raise ValueError(
+                f"ParityReport.passed ({self.passed}) is inconsistent with parity metrics "
+                f"(expected {expected_passed})"
+            )
+        return self
 
 
 class RunStageManifest(BaseModel):
@@ -145,7 +166,7 @@ class RunStageManifest(BaseModel):
 
 def utc_now_iso() -> str:
     """Return current UTC timestamp formatted as RFC 3339 / ISO-8601 Z."""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
 def generate_run_id() -> str:

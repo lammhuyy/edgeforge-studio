@@ -6,12 +6,14 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
 import pytest
 from referencing import Registry
 
 from edgeforge_core.manifest import ZooModelManifest
 from edgeforge_core.preprocess import (
     load_golden_preprocess_vector,
+    preprocess_image_array,
     preprocess_image_hwc,
     preprocess_manifest_image,
 )
@@ -132,6 +134,18 @@ def test_preprocess_matches_golden_vectors(
         src_color_order=vector.input_image.color_order,
     )
     assert _flatten(delegated) == actual_flat
+
+    np_input = np.asarray(vector.input_image.data, dtype=np.uint8)
+    arr_out = preprocess_image_array(
+        np_input,
+        src_color_order=vector.input_image.color_order,
+        preprocess=vector.preprocess,
+        target_height=vector.preprocess.target_height,
+        target_width=vector.preprocess.target_width,
+    )
+    assert arr_out.dtype == np.float32
+    assert list(arr_out.shape) == vector.expected_tensor.shape
+    assert [float(x) for x in arr_out.reshape(-1).tolist()] == actual_flat
 
 
 def test_preprocess_supports_resize_and_color_modes() -> None:

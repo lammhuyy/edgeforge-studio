@@ -11,6 +11,7 @@ from typing import Annotated, Any
 
 import typer
 
+from edgeforge_core.errors import EdgeForgeConvertError
 from edgeforge_core.facade import doctor as facade_doctor
 from edgeforge_core.facade import list_models as facade_list_models
 from edgeforge_core.stages.convert import run_convert_stage
@@ -101,8 +102,26 @@ def zoo_list_cmd(
     ] = None,
 ) -> None:
     """List curated zoo models."""
-    models = facade_list_models(zoo_root=zoo_dir)
-    payload: dict[str, Any] = {
+    try:
+        models = facade_list_models(zoo_root=zoo_dir)
+    except EdgeForgeConvertError as exc:
+        err = exc.structured_error.model_dump(mode="json")
+        if json_mode:
+            payload: dict[str, Any] = {
+                "schema_version": "1.1.0",
+                "command": "zoo list",
+                "ok": False,
+                "data": None,
+                "error": err,
+            }
+            sys.stdout.write(json.dumps(payload) + "\n")
+        else:
+            sys.stderr.write(
+                f"ERROR [{err['stage']}] {err['message']}\n  Remediation: {err['remediation']}\n"
+            )
+        raise typer.Exit(code=1) from exc
+
+    ok_payload: dict[str, Any] = {
         "schema_version": "1.1.0",
         "command": "zoo list",
         "ok": True,
@@ -110,7 +129,7 @@ def zoo_list_cmd(
         "error": None,
     }
     if json_mode:
-        sys.stdout.write(json.dumps(payload) + "\n")
+        sys.stdout.write(json.dumps(ok_payload) + "\n")
     else:
         for item in models:
             sys.stdout.write(f"{item['id']} ({item['framework']}, {item['task']})\n")
@@ -119,14 +138,32 @@ def zoo_list_cmd(
 @app.command("doctor")
 def doctor_cmd(
     json_mode: Annotated[bool, typer.Option("--json", help="Emit core-facade JSON")] = False,
+    toolchain_lock: Annotated[
+        Path | None, typer.Option("--toolchain-lock", help="Override toolchain.lock path")
+    ] = None,
 ) -> None:
     """Inspect toolchain environments and lock configuration."""
-    doc_payload = facade_doctor()
+    doc_payload = facade_doctor(toolchain_lock_path=toolchain_lock)
     if json_mode:
         sys.stdout.write(json.dumps(doc_payload) + "\n")
-    else:
-        version = doc_payload["data"]["tools"]["edgeforge_core"]
-        sys.stdout.write(f"edgeforge_core {version}\n")
+        if not doc_payload.get("ok"):
+            raise typer.Exit(code=1)
+        return
+
+    if not doc_payload.get("ok"):
+        err = doc_payload["error"]
+        sys.stderr.write(
+            f"ERROR [{err['stage']}] {err['message']}\n  Remediation: {err['remediation']}\n"
+        )
+        raise typer.Exit(code=1)
+
+    core_ver = doc_payload["data"]["tools"]["edgeforge_core"]["version"]
+    py_ver = doc_payload["data"]["python_version"]
+    sys.stdout.write(f"edgeforge_core {core_ver} (python {py_ver})\n")
+    for check in doc_payload["data"]["checks"]:
+        sys.stdout.write(f"  [{check['status']}] {check['name']}: {check['detail']}\n")
+    if not doc_payload["data"]["healthy"]:
+        raise typer.Exit(code=1)
 
 
 def invoke_cli(args: list[str]) -> tuple[int, str, str]:

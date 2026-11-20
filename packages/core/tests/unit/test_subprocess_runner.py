@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 
 from edgeforge_core.errors import EdgeForgeConvertError
 from edgeforge_core.stages.runner import StageWorkerRequest, run_stage_worker
+from edgeforge_core.workers import redirect_framework_io
 
 
 def _sample_request(tmp_path: Path) -> StageWorkerRequest:
@@ -38,13 +40,15 @@ def test_runner_invokes_subprocess_with_shell_false_arg_list(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """run_stage_worker always calls subprocess.run with an argument list and shell=False."""
+    """run_stage_worker passes explicit shell=False arg list and deterministic env allowlist."""
+    monkeypatch.setenv("EDGEFORGE_UNRELATED_SECRET", "do-not-leak")
     req = _sample_request(tmp_path)
     recorded: dict[str, Any] = {}
 
     def _fake_run(cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         recorded["cmd"] = cmd
         recorded["shell"] = kwargs.get("shell")
+        recorded["env"] = kwargs.get("env")
         line = (
             '{"event":"result","stage":"source_to_onnx","timestamp_utc":"2026-11-21T00:00:00Z",'
             '"payload":{"tool_versions":{"onnx":"1.17.0"}}}\n'
@@ -56,13 +60,20 @@ def test_runner_invokes_subprocess_with_shell_false_arg_list(
     assert isinstance(recorded["cmd"], list)
     assert recorded["shell"] is False
     assert event.event == "result"
+    env_passed = recorded["env"]
+    assert env_passed["PYTHONHASHSEED"] == "42"
+    assert env_passed["OMP_NUM_THREADS"] == "1"
+    assert env_passed["OPENBLAS_NUM_THREADS"] == "1"
+    assert env_passed["MKL_NUM_THREADS"] == "1"
+    assert env_passed["TF_DETERMINISTIC_OPS"] == "1"
+    assert "EDGEFORGE_UNRELATED_SECRET" not in env_passed
 
 
 def test_runner_handles_crash_and_cleans_temp_outputs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Worker crash with stderr traceback yields actionable error and removes tmp outputs."""
+    """Worker crash persists stderr to stage.log, extracts op, and removes tmp outputs."""
     req = _sample_request(tmp_path)
     Path(req.output_artifact_path).write_bytes(b"partial-onnx")
     Path(req.parity_report_path).write_text("partial", encoding="utf-8")
@@ -86,10 +97,71 @@ def test_runner_handles_crash_and_cleans_temp_outputs(
     assert "Traceback (most recent call last):" not in err.log_excerpt
     assert not Path(req.output_artifact_path).exists()
     assert not Path(req.parity_report_path).exists()
+    log_path = Path(req.log_file_path)
+    assert log_path.is_file()
+    assert "CustomCrashOp" in log_path.read_text(encoding="utf-8")
+
+
+def test_runner_merges_stage_log_on_error_and_rejects_stdout_pollution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runner combines stage.log on worker error events and rejects stray non-JSON stdout."""
+    req = _sample_request(tmp_path)
+    Path(req.log_file_path).write_text("onnx2tf: node=x op_type=GridSample\n", encoding="utf-8")
+
+    def _generic_err_run(cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        line = (
+            '{"event":"error","stage":"source_to_onnx","timestamp_utc":"2026-11-21T00:00:00Z",'
+            '"payload":{"message":"Export failed","log_excerpt":"failed step"}}\n'
+        )
+        return subprocess.CompletedProcess(cmd, 1, stdout=line, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _generic_err_run)
+    with pytest.raises(EdgeForgeConvertError) as exc_err:
+        run_stage_worker(req, tmp_path / "req.json", python_executable=sys.executable)
+    assert exc_err.value.structured_error.op_name_if_known == "GridSample"
+    assert "failed step" in exc_err.value.structured_error.log_excerpt
+
+    req_polluted = _sample_request(tmp_path)
+    Path(req_polluted.output_artifact_path).write_bytes(b"temp")
+
+    def _polluted_run(cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        line = (
+            "noisy framework stdout\n"
+            '{"event":"result","stage":"source_to_onnx","timestamp_utc":"2026-11-21T00:00:00Z",'
+            '"payload":{"tool_versions":{"onnx":"1.17.0"}}}\n'
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=line, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _polluted_run)
+    with pytest.raises(EdgeForgeConvertError) as exc_pol:
+        run_stage_worker(req_polluted, tmp_path / "req2.json", python_executable=sys.executable)
+    assert "non-JSON output on stdout" in exc_pol.value.structured_error.message
+    assert not Path(req_polluted.output_artifact_path).exists()
+    assert "noisy framework stdout" in Path(req_polluted.log_file_path).read_text(encoding="utf-8")
+
+
+def test_redirect_framework_io_captures_stdout_and_stderr(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """redirect_framework_io isolates Python print/stderr into stage.log cleanly."""
+    log_path = tmp_path / "nested" / "stage.log"
+    _ = os.linesep
+    with redirect_framework_io(log_path):
+        sys.stdout.write("noisy torch banner\n")
+        sys.stderr.write("noisy onnx warning\n")
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+    logged = log_path.read_text(encoding="utf-8")
+    assert "noisy torch banner" in logged
+    assert "noisy onnx warning" in logged
 
 
 def test_runner_handles_missing_executable(tmp_path: Path) -> None:
-    """Missing worker Python executable raises clean EdgeForgeConvertError."""
+    """Missing worker Python executable writes stage.log and raises clean error."""
     req = _sample_request(tmp_path)
     with pytest.raises(EdgeForgeConvertError) as exc_info:
         run_stage_worker(
@@ -98,3 +170,4 @@ def test_runner_handles_missing_executable(tmp_path: Path) -> None:
             python_executable=str(tmp_path / "does_not_exist_python"),
         )
     assert exc_info.value.structured_error.stage == "source_to_onnx"
+    assert Path(req.log_file_path).is_file()

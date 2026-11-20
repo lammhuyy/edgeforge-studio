@@ -9,6 +9,7 @@ import pytest
 from referencing import Registry
 
 from edgeforge_core.cli import invoke_cli
+from edgeforge_core.facade import run_stage
 from tests.conftest import (
     TinyCnnWorkspace,
     validate_against_contract_schema,
@@ -99,6 +100,7 @@ def test_broken_models_emit_actionable_errors_and_leave_zero_partial_artifacts(
 
     run_dir = tiny_cnn_env.artifacts_dir / model_id / run_id
     assert (run_dir / expected_stage / "error.json").is_file()
+    assert (run_dir / expected_stage / "stage.log").is_file()
     assert not (run_dir / expected_stage / "manifest.json").exists()
     assert not (run_dir / "convert" / "manifest.json").exists()
     assert not (run_dir / ".tmp").exists()
@@ -137,3 +139,44 @@ def test_weights_sha256_mismatch_fails_before_conversion(
     assert envelope["error"]["stage"] == "zoo"
     assert "SHA-256 mismatch" in envelope["error"]["message"]
     assert not (tiny_cnn_env.artifacts_dir / "corrupt_weights_model").exists()
+
+
+def test_invalid_run_id_and_negative_seed_fail_with_zero_side_effects(
+    tiny_cnn_env: TinyCnnWorkspace,
+) -> None:
+    """Path-traversal run_id and negative seed fail in stage='zoo' without creating directories."""
+    bad_run_env = run_stage(
+        tiny_cnn_env.model_id,
+        "convert",
+        run_id="../../escape_dir",
+        seed=42,
+        workspace_root=tiny_cnn_env.workspace_root,
+        zoo_root=tiny_cnn_env.zoo_dir,
+        artifacts_root=tiny_cnn_env.artifacts_dir,
+    )
+    assert bad_run_env["ok"] is False
+    assert bad_run_env["error"]["stage"] == "zoo"
+    assert not tiny_cnn_env.artifacts_dir.exists()
+    assert not (tiny_cnn_env.workspace_root / "escape_dir").exists()
+
+    code_seed, out_seed, _ = invoke_cli(
+        [
+            "convert",
+            tiny_cnn_env.model_id,
+            "--seed",
+            "-1",
+            "--run-id",
+            "run_bad_seed",
+            "--zoo-dir",
+            str(tiny_cnn_env.zoo_dir),
+            "--artifacts-dir",
+            str(tiny_cnn_env.artifacts_dir),
+            "--workspace-dir",
+            str(tiny_cnn_env.workspace_root),
+            "--json",
+        ]
+    )
+    assert code_seed == 1
+    seed_payload = json.loads(out_seed)
+    assert seed_payload["error"]["stage"] == "zoo"
+    assert not tiny_cnn_env.artifacts_dir.exists()

@@ -19,7 +19,7 @@ from edgeforge_core.provenance import (
     SAFE_ID_PATTERN,
     SEMVER_PATTERN,
 )
-from edgeforge_core.store import ArtifactStore, atomic_write_json
+from edgeforge_core.store import ArtifactStore, atomic_write_json, atomic_write_text
 
 WorkerStageName = Literal["source_to_onnx", "onnx_to_tflite_fp32"]
 
@@ -54,6 +54,7 @@ class StageWorkerRequest(BaseModel):
     input_shape_nhwc: list[int] = Field(min_length=4, max_length=4)
     input_dtype: Literal["float32", "uint8", "int8"]
     layout_source: Literal["NHWC", "NCHW", "NCW"]
+    num_classes: int = Field(default=10, ge=1)
     opset: int = Field(ge=11)
     parity_atol: float = Field(gt=0.0)
     input_artifact_path: str | None = None
@@ -102,6 +103,54 @@ def _parse_worker_stdout(stdout_text: str) -> tuple[list[WorkerJsonLineEvent], l
     return events, non_json_lines
 
 
+_ALLOWED_AMBIENT_ENV_KEYS: tuple[str, ...] = (
+    "PATH",
+    "HOME",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "LANG",
+    "LC_ALL",
+    "SYSTEMROOT",
+    "VIRTUAL_ENV",
+    "LD_LIBRARY_PATH",
+    "CUDA_VISIBLE_DEVICES",
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+    "XDG_CACHE_HOME",
+    "TORCH_HOME",
+    "HF_HOME",
+)
+
+
+def _build_worker_env(seed: int) -> dict[str, str]:
+    """Construct a controlled deterministic environment for stage worker subprocesses."""
+    env: dict[str, str] = {}
+    for key in _ALLOWED_AMBIENT_ENV_KEYS:
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+
+    src_dir = str(PACKAGE_ROOT / "src")
+    existing_pp = os.environ.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing_pp}" if existing_pp else src_dir
+    env.update(
+        {
+            "PYTHONUNBUFFERED": "1",
+            "PYTHONHASHSEED": str(seed),
+            "OMP_NUM_THREADS": "1",
+            "OPENBLAS_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+            "NUMEXPR_NUM_THREADS": "1",
+            "TF_DETERMINISTIC_OPS": "1",
+            "TF_NUM_INTEROP_THREADS": "1",
+            "TF_NUM_INTRAOP_THREADS": "1",
+            "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
+        }
+    )
+    return env
+
+
 def run_stage_worker(
     request: StageWorkerRequest,
     request_json_path: Path,
@@ -121,11 +170,8 @@ def run_stage_worker(
         str(request_json_path),
     ]
 
-    src_dir = str(PACKAGE_ROOT / "src")
-    env = dict(os.environ)
-    env["PYTHONUNBUFFERED"] = "1"
-    existing_pp = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = f"{src_dir}{os.pathsep}{existing_pp}" if existing_pp else src_dir
+    env = _build_worker_env(request.seed)
+    log_path = Path(request.log_file_path)
 
     try:
         proc = subprocess.run(  # noqa: S603 - explicit arg list with shell=False
@@ -141,6 +187,7 @@ def run_stage_worker(
             Path(request.output_artifact_path),
             Path(request.parity_report_path),
         )
+        atomic_write_text(log_path, f"{type(exc).__name__}: {exc}\n")
         raise EdgeForgeConvertError(
             build_stage_failure_error(
                 stage=request.stage,
@@ -151,20 +198,31 @@ def run_stage_worker(
         ) from exc
 
     events, non_json_lines = _parse_worker_stdout(proc.stdout)
-    log_path = Path(request.log_file_path)
     file_log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+    stray_stdout = "\n".join(non_json_lines).strip()
     combined_log = "\n".join(
-        part for part in (file_log.strip(), proc.stderr.strip(), "\n".join(non_json_lines)) if part
+        part for part in (file_log.strip(), proc.stderr.strip(), stray_stdout) if part
     )
-
     error_event = next((e for e in reversed(events) if e.event == "error"), None)
+    if (
+        proc.stderr.strip()
+        or stray_stdout
+        or (not log_path.is_file() and (proc.returncode != 0 or error_event is not None))
+    ):
+        persisted_log = combined_log + "\n" if combined_log else "(no converter log output)\n"
+        atomic_write_text(log_path, persisted_log)
+
     if error_event is not None:
         ArtifactStore.cleanup_temp_files(
             Path(request.output_artifact_path),
             Path(request.parity_report_path),
         )
         payload = error_event.payload
-        raw_excerpt = str(payload.get("log_excerpt") or combined_log)
+        event_excerpt = str(payload.get("log_excerpt") or "").strip()
+        if event_excerpt and event_excerpt not in combined_log:
+            raw_excerpt = f"{combined_log}\n{event_excerpt}" if combined_log else event_excerpt
+        else:
+            raw_excerpt = combined_log or event_excerpt
         op_name_raw = payload.get("op_name_if_known")
         op_name = op_name_raw if isinstance(op_name_raw, str) and op_name_raw else None
         remediation = str(
@@ -201,6 +259,23 @@ def run_stage_worker(
                 remediation=(
                     f"Inspect full worker log at {request.log_file_path} and verify "
                     f"{request.stage} dependencies in toolchain.lock."
+                ),
+            )
+        )
+
+    if non_json_lines:
+        ArtifactStore.cleanup_temp_files(
+            Path(request.output_artifact_path),
+            Path(request.parity_report_path),
+        )
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage=request.stage,
+                message=f"{request.stage} worker emitted unstructured non-JSON output on stdout.",
+                raw_log=combined_log,
+                remediation=(
+                    "Redirect framework stdout/stderr logs to stage.log so worker stdout "
+                    "emits strictly JSON-lines."
                 ),
             )
         )

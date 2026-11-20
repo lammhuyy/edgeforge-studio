@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import platform
+import re
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +21,7 @@ from edgeforge_core.manifest import ZooModelManifest, load_zoo_model_by_id
 from edgeforge_core.preprocess import generate_parity_samples_nhwc, save_npy_float32
 from edgeforge_core.provenance import (
     PACKAGE_ROOT,
+    SAFE_ID_PATTERN,
     ArtifactDigest,
     ParityReport,
     RunStageManifest,
@@ -39,7 +44,6 @@ def _resolve_weights_path(
     manifest: ZooModelManifest,
     manifest_path: Path,
     workspace_root: Path,
-    store: ArtifactStore,
 ) -> Path:
     weights_spec = manifest.source.weights
     if weights_spec.location_type == "local_path":
@@ -101,22 +105,40 @@ def _resolve_weights_path(
     return resolved
 
 
-def _find_latest_prior_convert_manifest(
+def _parse_manifest_timestamp(manifest_file: Path) -> datetime:
+    try:
+        payload = json.loads(manifest_file.read_text(encoding="utf-8"))
+        raw_ts = payload.get("timestamp_utc")
+        if isinstance(raw_ts, str) and raw_ts:
+            normalized = raw_ts[:-1] + "+00:00" if raw_ts.endswith("Z") else raw_ts
+            dt = datetime.fromisoformat(normalized)
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except (OSError, json.JSONDecodeError, ValueError):
+        pass
+    return datetime.fromtimestamp(manifest_file.stat().st_mtime, tz=UTC)
+
+
+def _find_latest_prior_stage_manifest(
     artifacts_root: Path,
     model_id: str,
+    stage: str,
     current_run_id: str,
 ) -> Path | None:
     model_dir = artifacts_root / model_id
     if not model_dir.is_dir():
         return None
-    candidates: list[Path] = []
-    for run_dir in sorted(model_dir.iterdir()):
+    candidates: list[tuple[datetime, int, str, Path]] = []
+    for run_dir in model_dir.iterdir():
         if not run_dir.is_dir() or run_dir.name == current_run_id:
             continue
-        manifest_file = run_dir / "convert" / "manifest.json"
+        manifest_file = run_dir / stage / "manifest.json"
         if manifest_file.is_file():
-            candidates.append(manifest_file)
-    return candidates[-1] if candidates else None
+            ts = _parse_manifest_timestamp(manifest_file)
+            candidates.append((ts, manifest_file.stat().st_mtime_ns, run_dir.name, manifest_file))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    return candidates[-1][3]
 
 
 def run_convert_stage(
@@ -133,6 +155,27 @@ def run_convert_stage(
     tf_python: str | None = None,
 ) -> ConvertCliEnvelope:
     """Execute Source -> ONNX -> TFLite FP32 conversion with parity validation and CAS output."""
+    if run_id is not None and not re.match(SAFE_ID_PATTERN, run_id):
+        return ConvertCliEnvelope(
+            ok=False,
+            data=None,
+            error=build_stage_failure_error(
+                stage="zoo",
+                message=f"Invalid run_id {run_id!r}.",
+                remediation="Provide a safe alphanumeric run_id without path separators.",
+            ),
+        )
+    if seed < 0:
+        return ConvertCliEnvelope(
+            ok=False,
+            data=None,
+            error=build_stage_failure_error(
+                stage="zoo",
+                message=f"Invalid seed {seed}: seed must be >= 0.",
+                remediation="Provide a non-negative integer for --seed (e.g., --seed 42).",
+            ),
+        )
+
     ws_root = (workspace_root or PACKAGE_ROOT).resolve()
     art_root = (artifacts_root or (ws_root / "artifacts")).resolve()
     store = ArtifactStore(art_root, workspace_root=ws_root)
@@ -144,7 +187,7 @@ def run_convert_stage(
         manifest, manifest_path = load_zoo_model_by_id(model_id, zoo_dir=zoo_root)
         lock = load_toolchain_lock(toolchain_lock_path)
         git_info = detect_git_provenance(ws_root)
-        weights_path = _resolve_weights_path(manifest, manifest_path, ws_root, store)
+        weights_path = _resolve_weights_path(manifest, manifest_path, ws_root)
 
         manifest_digest = ArtifactDigest(
             name="zoo_manifest",
@@ -166,6 +209,13 @@ def run_convert_stage(
         parity_samples_path = tmp_dir / "parity_samples_nhwc.npy"
         sample_shape, sample_flat = generate_parity_samples_nhwc(manifest, seed=seed, count=16)
         save_npy_float32(parity_samples_path, sample_shape, sample_flat)
+        parity_samples_sha256 = compute_sha256(parity_samples_path)
+
+        core_lock = lock.environments["core"]
+        core_lock_versions = {
+            "core.python_version": core_lock.python_version,
+            **{f"core.{pkg}": ver for pkg, ver in core_lock.packages.items()},
+        }
 
         # ---- Stage 1: source_to_onnx ----
         current_stage = "source_to_onnx"
@@ -176,9 +226,12 @@ def run_convert_stage(
         s1_manifest_dest = s1_dir / "manifest.json"
         s1_ref_outputs_tmp = tmp_dir / "source_to_onnx_outputs.npy"
 
+        s1_env_lock = lock.environments["torch-export"]
         s1_lock_versions = {
             "edgeforge_core": CORE_VERSION,
-            **lock.environments["torch-export"].packages,
+            **core_lock_versions,
+            "torch-export.python_version": s1_env_lock.python_version,
+            **s1_env_lock.packages,
         }
         s1_cache_key = store.compute_stage_input_hash(
             stage="source_to_onnx",
@@ -188,6 +241,7 @@ def run_convert_stage(
                 "source": manifest.source.model_dump(mode="json"),
                 "input": manifest.input.model_dump(mode="json"),
                 "preprocess": manifest.preprocess.model_dump(mode="json"),
+                "output": {"num_classes": manifest.output.num_classes},
                 "export": manifest.export.model_dump(mode="json"),
             },
             tool_versions=s1_lock_versions,
@@ -204,6 +258,7 @@ def run_convert_stage(
                 cached_out_by_name["parity_report"]["sha256"], "parity_report", s1_parity_dest
             )
             s1_tool_versions = dict(s1_cached["tool_versions"])
+            s1_tool_versions.setdefault("python", platform.python_version())
             s1_cache_hit = True
         else:
             s1_onnx_tmp = tmp_dir / f"{manifest.id}.onnx.tmp"
@@ -218,6 +273,7 @@ def run_convert_stage(
                 input_shape_nhwc=manifest.input.shape,
                 input_dtype=manifest.input.dtype,
                 layout_source=manifest.input.layout_source,
+                num_classes=manifest.output.num_classes,
                 opset=manifest.export.opset,
                 parity_atol=manifest.export.parity_atol,
                 parity_samples_npy_path=str(parity_samples_path),
@@ -237,7 +293,11 @@ def run_convert_stage(
             )
             raw_versions1 = res1.payload.get("tool_versions") or {}
             worker_versions = {str(k): str(v) for k, v in raw_versions1.items()}
-            s1_tool_versions = {"edgeforge_core": CORE_VERSION, **worker_versions}
+            s1_tool_versions = {
+                "edgeforge_core": CORE_VERSION,
+                "python": platform.python_version(),
+                **worker_versions,
+            }
             s1_cache_hit = False
             store.save_stage_cache(
                 s1_cache_key,
@@ -253,6 +313,10 @@ def run_convert_stage(
 
         s1_duration = round(max(0.0, time.monotonic() - s1_start), 4)
         s1_parity_obj = ParityReport.model_validate_json(s1_parity_dest.read_text(encoding="utf-8"))
+        s1_prior_path = _find_latest_prior_stage_manifest(
+            art_root, manifest.id, "source_to_onnx", active_run_id
+        )
+        s1_rerun_cmp = compute_rerun_comparison([onnx_digest, s1_parity_digest], s1_prior_path)
         s1_manifest = RunStageManifest(
             model_id=manifest.id,
             run_id=active_run_id,
@@ -272,7 +336,7 @@ def run_convert_stage(
             git=git_info,
             timestamp_utc=utc_now_iso(),
             duration_sec=s1_duration,
-            rerun_comparison=None,
+            rerun_comparison=s1_rerun_cmp,
         )
         atomic_write_json(s1_manifest_dest, s1_manifest.model_dump(mode="json"))
 
@@ -284,9 +348,12 @@ def run_convert_stage(
         s2_parity_dest = s2_dir / "parity_report.json"
         s2_manifest_dest = s2_dir / "manifest.json"
 
+        s2_env_lock = lock.environments["tf-convert"]
         s2_lock_versions = {
             "edgeforge_core": CORE_VERSION,
-            **lock.environments["tf-convert"].packages,
+            **core_lock_versions,
+            "tf-convert.python_version": s2_env_lock.python_version,
+            **s2_env_lock.packages,
         }
         s2_cache_key = store.compute_stage_input_hash(
             stage="onnx_to_tflite_fp32",
@@ -294,7 +361,9 @@ def run_convert_stage(
             input_digests=[onnx_digest],
             manifest_subset={
                 "input": manifest.input.model_dump(mode="json"),
+                "preprocess": manifest.preprocess.model_dump(mode="json"),
                 "export": manifest.export.model_dump(mode="json"),
+                "parity_samples_sha256": parity_samples_sha256,
             },
             tool_versions=s2_lock_versions,
             seed=seed,
@@ -310,6 +379,7 @@ def run_convert_stage(
                 cached_out_by_name["parity_report"]["sha256"], "parity_report", s2_parity_dest
             )
             s2_tool_versions = dict(s2_cached["tool_versions"])
+            s2_tool_versions.setdefault("python", platform.python_version())
             s2_cache_hit = True
         else:
             s2_tflite_tmp = tmp_dir / f"{manifest.id}_fp32.tflite.tmp"
@@ -324,6 +394,7 @@ def run_convert_stage(
                 input_shape_nhwc=manifest.input.shape,
                 input_dtype=manifest.input.dtype,
                 layout_source=manifest.input.layout_source,
+                num_classes=manifest.output.num_classes,
                 opset=manifest.export.opset,
                 parity_atol=manifest.export.parity_atol,
                 input_artifact_path=str(s1_onnx_dest),
@@ -344,7 +415,11 @@ def run_convert_stage(
             )
             raw_versions2 = res2.payload.get("tool_versions") or {}
             worker_versions = {str(k): str(v) for k, v in raw_versions2.items()}
-            s2_tool_versions = {"edgeforge_core": CORE_VERSION, **worker_versions}
+            s2_tool_versions = {
+                "edgeforge_core": CORE_VERSION,
+                "python": platform.python_version(),
+                **worker_versions,
+            }
             s2_cache_hit = False
             store.save_stage_cache(
                 s2_cache_key,
@@ -360,6 +435,10 @@ def run_convert_stage(
 
         s2_duration = round(max(0.0, time.monotonic() - s2_start), 4)
         s2_parity_obj = ParityReport.model_validate_json(s2_parity_dest.read_text(encoding="utf-8"))
+        s2_prior_path = _find_latest_prior_stage_manifest(
+            art_root, manifest.id, "onnx_to_tflite_fp32", active_run_id
+        )
+        s2_rerun_cmp = compute_rerun_comparison([tflite_digest, s2_parity_digest], s2_prior_path)
         s2_manifest = RunStageManifest(
             model_id=manifest.id,
             run_id=active_run_id,
@@ -378,7 +457,7 @@ def run_convert_stage(
             git=git_info,
             timestamp_utc=utc_now_iso(),
             duration_sec=s2_duration,
-            rerun_comparison=None,
+            rerun_comparison=s2_rerun_cmp,
         )
         atomic_write_json(s2_manifest_dest, s2_manifest.model_dump(mode="json"))
 
@@ -402,14 +481,19 @@ def run_convert_stage(
             sha256=tflite_digest.sha256,
             size_bytes=tflite_digest.size_bytes,
         )
-        prior_manifest_path = _find_latest_prior_convert_manifest(
-            art_root, manifest.id, active_run_id
+        prior_manifest_path = _find_latest_prior_stage_manifest(
+            art_root, manifest.id, "convert", active_run_id
         )
         rerun_cmp = compute_rerun_comparison(
             [conv_onnx_digest, conv_tflite_digest], prior_manifest_path
         )
 
-        combined_versions = {**s1_tool_versions, **s2_tool_versions, "edgeforge_core": CORE_VERSION}
+        combined_versions = {
+            **s1_tool_versions,
+            **s2_tool_versions,
+            "edgeforge_core": CORE_VERSION,
+            "python": platform.python_version(),
+        }
         total_duration = round(s1_duration + s2_duration, 4)
         convert_manifest = RunStageManifest(
             model_id=manifest.id,

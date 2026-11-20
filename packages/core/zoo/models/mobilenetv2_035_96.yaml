@@ -6,8 +6,8 @@ source:
   framework: pytorch
   entrypoint: edgeforge_core.zoo.entrypoints:mobilenetv2_035_96
   weights:
-    location: https://download.pytorch.org/models/mobilenet_v2-b0353104.pth
-    location_type: url
+    location: cache/weights/mobilenetv2_035_96.pth
+    location_type: local_path
     sha256: null
     committed_to_repo: false
   license: BSD-3-Clause

@@ -45,10 +45,10 @@ def test_convert_emits_valid_run_record_manifests(
         assert payload["seed"] == 42
         assert payload["duration_sec"] >= 0.0
         assert payload["git"]["commit_sha"]
-        if stage_name == "convert":
-            assert payload["rerun_comparison"] is None
+        assert "python" in payload["tool_versions"]
+        assert payload["rerun_comparison"] is None
 
-    # Forced rerun compares output SHA-256 hashes against run_first_001
+    # Forced rerun compares output SHA-256 hashes against run_first_001 on every stage
     second = run_convert_stage(
         tiny_cnn_env.model_id,
         run_id="run_second_002",
@@ -59,22 +59,24 @@ def test_convert_emits_valid_run_record_manifests(
         artifacts_root=tiny_cnn_env.artifacts_dir,
     )
     assert second.ok is True
-    second_manifest = json.loads(
-        (
-            tiny_cnn_env.artifacts_dir
-            / tiny_cnn_env.model_id
-            / "run_second_002"
-            / "convert"
-            / "manifest.json"
-        ).read_text(encoding="utf-8")
-    )
-    validate_against_contract_schema(
-        second_manifest,
-        "run-record/schemas/manifest.schema.json",
-        contracts_registry,
-    )
-    assert second_manifest["rerun_comparison"] == {
-        "reference_run_id": "run_first_001",
-        "output_hashes_matched": True,
-        "mismatched_files": [],
-    }
+    for stage_name in ("source_to_onnx", "onnx_to_tflite_fp32", "convert"):
+        stage_manifest = json.loads(
+            (
+                tiny_cnn_env.artifacts_dir
+                / tiny_cnn_env.model_id
+                / "run_second_002"
+                / stage_name
+                / "manifest.json"
+            ).read_text(encoding="utf-8")
+        )
+        validate_against_contract_schema(
+            stage_manifest,
+            "run-record/schemas/manifest.schema.json",
+            contracts_registry,
+        )
+        assert "python" in stage_manifest["tool_versions"]
+        assert stage_manifest["rerun_comparison"] == {
+            "reference_run_id": "run_first_001",
+            "output_hashes_matched": True,
+            "mismatched_files": [],
+        }

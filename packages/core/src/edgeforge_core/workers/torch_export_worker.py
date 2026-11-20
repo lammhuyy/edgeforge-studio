@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import platform
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,12 +17,13 @@ from edgeforge_core.preprocess import (
 from edgeforge_core.provenance import ParityReport, utc_now_iso
 from edgeforge_core.stages.runner import StageWorkerRequest, WorkerJsonLineEvent
 from edgeforge_core.store import atomic_write_bytes, atomic_write_json
+from edgeforge_core.workers import redirect_framework_io, seed_worker_rngs
 from edgeforge_core.zoo.entrypoints import (
-    build_mobilenetv2_035_96,
     build_tiny_cnn_torch_module,
     compute_parity_stats,
     eval_tiny_cnn_nchw,
     load_tiny_cnn_weights,
+    mobilenetv2_035_96,
 )
 
 
@@ -53,6 +55,7 @@ def _try_import_torch_stack() -> tuple[Any, Any, Any] | None:
 
 
 def _run_fixture_export(req: StageWorkerRequest, log_path: Path) -> int:
+    seed_worker_rngs(req.seed)
     entrypoint_name = req.entrypoint.split(":")[-1]
     if entrypoint_name == "broken_unsupported_op_test":
         diag = (
@@ -126,6 +129,26 @@ def _run_fixture_export(req: StageWorkerRequest, log_path: Path) -> int:
     )
     atomic_write_json(Path(req.parity_report_path), report.model_dump(mode="json"))
 
+    if not report.passed:
+        msg = (
+            f"Source -> ONNX parity failed: max_abs_diff={max_abs:.6g} "
+            f"(threshold={req.parity_atol}, all_finite={all_finite}, failing_samples={failing})"
+        )
+        _append_log(log_path, msg)
+        _emit(
+            "error",
+            {
+                "op_name_if_known": None,
+                "message": msg,
+                "log_excerpt": msg,
+                "remediation": (
+                    "Inspect ONNX opset export compatibility or widen "
+                    "export.parity_atol if justified."
+                ),
+            },
+        )
+        return 1
+
     _append_log(
         log_path,
         (
@@ -137,6 +160,7 @@ def _run_fixture_export(req: StageWorkerRequest, log_path: Path) -> int:
         "result",
         {
             "tool_versions": {
+                "python": platform.python_version(),
                 "torch": "2.4.1-fixture",
                 "onnx": "1.17.0-fixture",
                 "onnxruntime": "1.19.2-fixture",
@@ -150,20 +174,18 @@ def _run_fixture_export(req: StageWorkerRequest, log_path: Path) -> int:
 
 def _run_torch_export(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_path: Path) -> int:
     torch, onnx, ort = stack
+    seed_worker_rngs(req.seed, torch_mod=torch)
     entrypoint_name = req.entrypoint.split(":")[-1]
     if entrypoint_name == "broken_unsupported_op_test":
         return _run_fixture_export(req, log_path)
 
-    if entrypoint_name == "mobilenetv2_035_96":
-        model = build_mobilenetv2_035_96(Path(req.weights_path), num_classes=10)
-    elif entrypoint_name in (
+    known_tiny_entrypoints = (
         "tiny_cnn_nhwc_test",
         "broken_tflite_op_test",
         "broken_parity_mismatch_test",
         "broken_nan_output_test",
-    ):
-        model = build_tiny_cnn_torch_module(Path(req.weights_path))
-    else:
+    )
+    if entrypoint_name != "mobilenetv2_035_96" and entrypoint_name not in known_tiny_entrypoints:
         msg = f"Unknown PyTorch entrypoint {req.entrypoint!r}"
         _append_log(log_path, msg)
         _emit("error", {"op_name_if_known": None, "message": msg, "log_excerpt": msg})
@@ -177,36 +199,51 @@ def _run_torch_export(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_
     else:
         samples_src = samples_nhwc
 
-    dummy = torch.from_numpy(samples_src[:1])
     out_onnx_path = Path(req.output_artifact_path)
     out_onnx_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_onnx = out_onnx_path.with_suffix(".export.tmp.onnx")
-    try:
-        torch.onnx.export(
-            model,
-            dummy,
-            str(tmp_onnx),
-            opset_version=req.opset,
-            input_names=["input"],
-            output_names=["output"],
-            dynamic_axes={"input": {0: "batch"}, "output": {0: "batch"}},
-        )
-        onnx_model = onnx.load(str(tmp_onnx))
-        onnx.checker.check_model(onnx_model)
-        inferred = onnx.shape_inference.infer_shapes(onnx_model)
-        onnx.checker.check_model(inferred)
-        onnx.save(inferred, str(out_onnx_path))
-    finally:
-        if tmp_onnx.exists():
-            tmp_onnx.unlink(missing_ok=True)
 
-    with torch.no_grad():
-        src_out = model(torch.from_numpy(samples_src)).cpu().numpy().astype(np.float32)
+    _emit(
+        "progress",
+        {"message": "Exporting PyTorch model to ONNX and running onnx.checker"},
+    )
+    with redirect_framework_io(log_path):
+        if entrypoint_name == "mobilenetv2_035_96":
+            model = mobilenetv2_035_96(Path(req.weights_path), num_classes=req.num_classes)
+        else:
+            model = build_tiny_cnn_torch_module(Path(req.weights_path))
+        dummy = torch.from_numpy(samples_src[:1])
+        try:
+            torch.onnx.export(
+                model,
+                dummy,
+                str(tmp_onnx),
+                opset_version=req.opset,
+                input_names=["input"],
+                output_names=["output"],
+                dynamic_axes={"input": {0: "batch"}, "output": {0: "batch"}},
+            )
+            onnx_model = onnx.load(str(tmp_onnx))
+            onnx.checker.check_model(onnx_model)
+            inferred = onnx.shape_inference.infer_shapes(onnx_model)
+            onnx.checker.check_model(inferred)
+            onnx.save(inferred, str(out_onnx_path))
+        finally:
+            if tmp_onnx.exists():
+                tmp_onnx.unlink(missing_ok=True)
 
-    sess = ort.InferenceSession(str(out_onnx_path), providers=["CPUExecutionProvider"])
-    input_name = sess.get_inputs()[0].name
-    ort_out = np.asarray(sess.run(None, {input_name: samples_src})[0], dtype=np.float32)
-    np.save(req.reference_outputs_npy_path, ort_out)
+    _emit(
+        "progress",
+        {"message": "Evaluating Source vs ONNX Runtime parity across 16 samples"},
+    )
+    with redirect_framework_io(log_path):
+        with torch.no_grad():
+            src_out = model(torch.from_numpy(samples_src)).cpu().numpy().astype(np.float32)
+
+        sess = ort.InferenceSession(str(out_onnx_path), providers=["CPUExecutionProvider"])
+        input_name = sess.get_inputs()[0].name
+        ort_out = np.asarray(sess.run(None, {input_name: samples_src})[0], dtype=np.float32)
+        np.save(req.reference_outputs_npy_path, ort_out)
 
     max_abs, mean_abs, all_finite, passed, failing = compute_parity_stats(
         src_out.reshape(-1).tolist(),
@@ -248,10 +285,18 @@ def _run_torch_export(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_
         )
         return 1
 
+    _append_log(
+        log_path,
+        (
+            f"source_to_onnx passed: opset={req.opset} "
+            f"max_abs_diff={max_abs:.6e} threshold={req.parity_atol}"
+        ),
+    )
     _emit(
         "result",
         {
             "tool_versions": {
+                "python": platform.python_version(),
                 "torch": str(torch.__version__),
                 "onnx": str(onnx.__version__),
                 "onnxruntime": str(ort.__version__),

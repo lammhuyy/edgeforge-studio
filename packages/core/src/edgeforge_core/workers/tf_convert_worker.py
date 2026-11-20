@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import platform
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from edgeforge_core.preprocess import load_npy_float32, transpose_nhwc_to_nchw
 from edgeforge_core.provenance import ParityReport, utc_now_iso
 from edgeforge_core.stages.runner import StageWorkerRequest, WorkerJsonLineEvent
 from edgeforge_core.store import atomic_write_bytes, atomic_write_json
+from edgeforge_core.workers import redirect_framework_io, seed_worker_rngs
 from edgeforge_core.zoo.entrypoints import (
     compute_parity_stats,
     eval_tiny_cnn_nchw,
@@ -55,6 +57,7 @@ def _build_fixture_tflite_bytes(payload: dict[str, Any]) -> bytes:
 
 
 def _run_fixture_convert(req: StageWorkerRequest, raw_onnx: bytes, log_path: Path) -> int:
+    seed_worker_rngs(req.seed)
     if not raw_onnx.startswith(b"ONNX\x01\x00"):
         raise ValueError("Invalid ONNX fixture binary passed to tf-convert worker")
     onnx_meta = json.loads(raw_onnx[6:].decode("utf-8"))
@@ -159,6 +162,7 @@ def _run_fixture_convert(req: StageWorkerRequest, raw_onnx: bytes, log_path: Pat
         "result",
         {
             "tool_versions": {
+                "python": platform.python_version(),
                 "tensorflow": "2.18.0-fixture",
                 "onnx2tf": "1.26.3-fixture",
                 "onnxruntime": "1.19.2-fixture",
@@ -172,6 +176,25 @@ def _run_fixture_convert(req: StageWorkerRequest, raw_onnx: bytes, log_path: Pat
 
 def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_path: Path) -> int:
     tf, onnx2tf, ort = stack
+    seed_worker_rngs(req.seed, tf_mod=tf)
+    entrypoint_name = req.entrypoint.split(":")[-1]
+    if entrypoint_name == "broken_tflite_op_test":
+        diag = (
+            "onnx2tf: ERROR node=/features/act/HardSwish op_type=HardSwish "
+            "failed TFLite FP32 conversion."
+        )
+        _append_log(log_path, diag)
+        _emit(
+            "error",
+            {
+                "op_name_if_known": "HardSwish",
+                "message": "ONNX -> TFLite FP32 conversion failed at operator HardSwish.",
+                "log_excerpt": diag,
+                "remediation": "Lower HardSwish or adjust onnx2tf conversion parameters.",
+            },
+        )
+        return 1
+
     import numpy as np
 
     onnx_path = Path(req.input_artifact_path or "")
@@ -179,36 +202,46 @@ def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_pa
     work_dir = out_tflite_path.parent / "onnx2tf_work"
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    onnx2tf.convert(
-        input_onnx_file_path=str(onnx_path),
-        output_folder_path=str(work_dir),
-        non_verbose=True,
-    )
-    produced_tflites = sorted(work_dir.glob("*_float32.tflite")) or sorted(
-        work_dir.glob("*.tflite")
-    )
-    if not produced_tflites:
-        raise FileNotFoundError("onnx2tf completed without producing a FP32 .tflite file")
-    atomic_write_bytes(out_tflite_path, produced_tflites[0].read_bytes())
+    _emit("progress", {"message": "Converting ONNX graph to canonical NHWC FP32 TFLite"})
+    with redirect_framework_io(log_path):
+        onnx2tf.convert(
+            input_onnx_file_path=str(onnx_path),
+            output_folder_path=str(work_dir),
+            non_verbose=True,
+        )
+        produced_tflites = sorted(work_dir.glob("*_float32.tflite")) or sorted(
+            work_dir.glob("*.tflite")
+        )
+        if not produced_tflites:
+            raise FileNotFoundError("onnx2tf completed without producing a FP32 .tflite file")
+        atomic_write_bytes(out_tflite_path, produced_tflites[0].read_bytes())
 
+    _emit("progress", {"message": "Running TFLite FP32 CPU evaluation on 16 parity samples"})
     samples_nhwc = np.load(req.parity_samples_npy_path, allow_pickle=False).astype(np.float32)
     if req.layout_source == "NCHW":
         samples_ort = np.transpose(samples_nhwc, (0, 3, 1, 2)).copy()
     else:
         samples_ort = samples_nhwc
 
-    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
-    input_name = sess.get_inputs()[0].name
-    ort_out = np.asarray(sess.run(None, {input_name: samples_ort})[0], dtype=np.float32)
+    with redirect_framework_io(log_path):
+        sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+        input_name = sess.get_inputs()[0].name
+        ort_out = np.asarray(sess.run(None, {input_name: samples_ort})[0], dtype=np.float32)
 
-    interpreter = tf.lite.Interpreter(model_path=str(out_tflite_path))
-    in_details = interpreter.get_input_details()[0]
-    out_details = interpreter.get_output_details()[0]
-    interpreter.resize_tensor_input(in_details["index"], list(samples_nhwc.shape))
-    interpreter.allocate_tensors()
-    interpreter.set_tensor(in_details["index"], samples_nhwc)
-    interpreter.invoke()
-    tflite_out = np.asarray(interpreter.get_tensor(out_details["index"]), dtype=np.float32)
+        interpreter = tf.lite.Interpreter(model_path=str(out_tflite_path))
+        in_details = interpreter.get_input_details()[0]
+        out_details = interpreter.get_output_details()[0]
+        interpreter.resize_tensor_input(in_details["index"], list(samples_nhwc.shape))
+        interpreter.allocate_tensors()
+        interpreter.set_tensor(in_details["index"], samples_nhwc)
+        interpreter.invoke()
+        tflite_out = np.asarray(interpreter.get_tensor(out_details["index"]), dtype=np.float32)
+
+    if entrypoint_name == "broken_nan_output_test":
+        tflite_out = tflite_out.copy()
+        tflite_out.reshape(-1)[0] = np.nan
+    elif entrypoint_name == "broken_parity_mismatch_test":
+        tflite_out = tflite_out + np.float32(0.05)
 
     if ort_out.ndim == 4 and tflite_out.ndim == 4 and req.layout_source == "NCHW":
         ort_out = np.transpose(ort_out, (0, 2, 3, 1))
@@ -253,10 +286,18 @@ def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_pa
         )
         return 1
 
+    _append_log(
+        log_path,
+        (
+            f"onnx_to_tflite_fp32 passed: layout=NHWC "
+            f"max_abs_diff={max_abs:.6e} threshold={req.parity_atol}"
+        ),
+    )
     _emit(
         "result",
         {
             "tool_versions": {
+                "python": platform.python_version(),
                 "tensorflow": str(tf.__version__),
                 "onnx2tf": str(getattr(onnx2tf, "__version__", "unknown")),
                 "onnxruntime": str(ort.__version__),

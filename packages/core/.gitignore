@@ -1,0 +1,30 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+.venvs/
+venv/
+ENV/
+
+# Build & packaging artifacts
+build/
+dist/
+*.egg-info/
+
+# EdgeForge runtime outputs, weights, and temporary files (never commit weights/artifacts)
+artifacts/
+cache/
+*.pt
+*.pth
+*.onnx
+*.tflite
+*.tmp
+
+# OS / Editor
+.DS_Store

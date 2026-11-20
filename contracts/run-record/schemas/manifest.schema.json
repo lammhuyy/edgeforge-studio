@@ -34,6 +34,8 @@
     "stage": {
       "type": "string",
       "enum": [
+        "source_to_onnx",
+        "onnx_to_tflite_fp32",
         "convert",
         "quantize",
         "evaluate",

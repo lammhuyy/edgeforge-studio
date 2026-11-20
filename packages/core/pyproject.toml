@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "edgeforge_core"
+version = "0.1.0"
+description = "Headless EdgeForge Studio core library and Typer CLI"
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.12,<1",
+    "pydantic>=2.7,<3",
+    "PyYAML>=6.0,<7",
+    "numpy>=1.26,<3",
+    "jsonschema[format-nongpl]>=4.23,<5",
+    "referencing>=0.35,<1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0,<9",
+    "mypy>=1.10,<2",
+    "ruff>=0.5,<1",
+    "types-PyYAML>=6.0,<7",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0,<9",
+    "mypy>=1.10,<2",
+    "ruff>=0.5,<1",
+    "types-PyYAML>=6.0,<7",
+]
+
+[project.scripts]
+edgeforge = "edgeforge_core.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "gpu: tests requiring GPU or full MobileNetV2 parity execution",
+    "slow: long-running integration tests",
+    "hardware: tests requiring physical edge hardware",
+]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_configs = true
+mypy_path = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM"]
+ignore = ["S101"]

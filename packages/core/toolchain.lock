@@ -1,0 +1,36 @@
+{
+  "schema_version": "1.0.0",
+  "environments": {
+    "core": {
+      "python_version": "3.11.10",
+      "packages": {
+        "typer": "0.12.5",
+        "pydantic": "2.9.2",
+        "PyYAML": "6.0.2",
+        "numpy": "1.26.4",
+        "jsonschema": "4.23.0",
+        "referencing": "0.35.1"
+      }
+    },
+    "torch-export": {
+      "python_version": "3.11.10",
+      "packages": {
+        "torch": "2.4.1",
+        "torchvision": "0.19.1",
+        "onnx": "1.17.0",
+        "onnxruntime": "1.19.2",
+        "numpy": "1.26.4"
+      }
+    },
+    "tf-convert": {
+      "python_version": "3.11.10",
+      "packages": {
+        "tensorflow": "2.18.0",
+        "onnx2tf": "1.26.3",
+        "onnx": "1.17.0",
+        "onnxruntime": "1.19.2",
+        "numpy": "1.26.4"
+      }
+    }
+  }
+}

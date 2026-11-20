@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.1.0",
+  "model_id": "mobilenetv2_035_96",
+  "run_id": "run_20261121T003000Z_001",
+  "stage": "onnx_to_tflite_fp32",
+  "inputs": [
+    {
+      "name": "onnx",
+      "path_rel": "artifacts/mobilenetv2_035_96/run_20261121T003000Z_001/source_to_onnx/model.onnx",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "size_bytes": 6610944
+    }
+  ],
+  "outputs": [
+    {
+      "name": "fp32_tflite",
+      "path_rel": "artifacts/mobilenetv2_035_96/run_20261121T003000Z_001/onnx_to_tflite_fp32/model_fp32.tflite",
+      "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      "size_bytes": 6524928
+    },
+    {
+      "name": "parity_report",
+      "path_rel": "artifacts/mobilenetv2_035_96/run_20261121T003000Z_001/onnx_to_tflite_fp32/parity_report.json",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "size_bytes": 428
+    }
+  ],
+  "tool_versions": {
+    "edgeforge_core": "0.1.0",
+    "tensorflow": "2.18.0",
+    "onnx2tf": "1.26.3",
+    "onnxruntime": "1.19.2"
+  },
+  "parameters": {
+    "input_shape": [1, 96, 96, 3],
+    "parity_atol": 0.0001,
+    "cache_hit": false
+  },
+  "seed": 42,
+  "git": {
+    "commit_sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "dirty": false
+  },
+  "timestamp_utc": "2026-11-21T00:30:05Z",
+  "duration_sec": 5.18,
+  "rerun_comparison": null
+}

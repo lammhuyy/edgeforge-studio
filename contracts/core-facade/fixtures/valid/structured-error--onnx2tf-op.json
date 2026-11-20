@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.1.0",
+  "stage": "onnx_to_tflite_fp32",
+  "op_name_if_known": "HardSwish",
+  "message": "Failed converting ONNX node HardSwish to TFLite FP32 during onnx2tf translation.",
+  "log_excerpt": "onnx2tf: ERROR node=/features/14/conv/act/HardSwish op_type=HardSwish failed tensor shape/layout translation",
+  "remediation": "Verify opset compatibility or lower HardSwish to standard ReLU6/Mul sequence before TFLite conversion."
+}

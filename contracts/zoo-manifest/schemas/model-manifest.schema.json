@@ -225,6 +225,11 @@
             "type": "string",
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
           }
+        },
+        "parity_atol": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 0.0001
         }
       }
     }

@@ -94,12 +94,36 @@ class EdgeForgeConvertError(Exception):
         self.structured_error = structured_error
 
 
+_TRACEBACK_HEADER_RE = re.compile(r"^Traceback \(most recent call last\):\s*$")
+_TRACEBACK_FRAME_RE = re.compile(r'^\s*File\s+"[^"]+",\s+line\s+\d+.*$')
+_TRACEBACK_CARET_RE = re.compile(r"^\s*[~^]+\s*$")
+
+
 def truncate_log_excerpt(raw_log: str, max_lines: int = 40, max_bytes: int = 4096) -> str:
-    """Return a bounded diagnostic tail of converter logs."""
+    """Return a bounded diagnostic tail of converter logs without raw Python tracebacks."""
     cleaned = raw_log.strip()
     if not cleaned:
         return ""
-    lines = cleaned.splitlines()[-max_lines:]
+    raw_lines = cleaned.splitlines()
+    filtered: list[str] = []
+    skip_next_code_line = False
+    for line in raw_lines:
+        if _TRACEBACK_HEADER_RE.match(line):
+            skip_next_code_line = False
+            continue
+        if _TRACEBACK_FRAME_RE.match(line):
+            skip_next_code_line = True
+            continue
+        if skip_next_code_line:
+            skip_next_code_line = False
+            if line.startswith("    "):
+                continue
+        if _TRACEBACK_CARET_RE.match(line):
+            continue
+        filtered.append(line)
+
+    effective = filtered if filtered else [raw_lines[-1]]
+    lines = effective[-max_lines:]
     joined = "\n".join(lines)
     encoded = joined.encode("utf-8")
     if len(encoded) <= max_bytes:

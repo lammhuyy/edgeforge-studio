@@ -293,8 +293,11 @@ def load_zoo_model_by_id(
                 return manifest, direct
 
         for candidate in sorted(list(root.glob("*.yaml")) + list(root.glob("*.yml"))):
+            try:
+                raw = yaml.safe_load(candidate.read_text(encoding="utf-8"))
+            except (OSError, yaml.YAMLError):
+                continue
             available_ids.append(candidate.stem)
-            raw = yaml.safe_load(candidate.read_text(encoding="utf-8"))
             if isinstance(raw, dict) and raw.get("id") == model_id:
                 return load_zoo_manifest(candidate), candidate
 

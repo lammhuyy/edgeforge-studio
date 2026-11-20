@@ -204,3 +204,9 @@ class ArtifactStore:
         for path in paths:
             if path.exists() and path.is_file():
                 path.unlink(missing_ok=True)
+
+    @staticmethod
+    def cleanup_scratch_dir(scratch_dir: Path) -> None:
+        """Remove a transient run scratch directory and any temporary files inside it."""
+        if scratch_dir.exists():
+            shutil.rmtree(scratch_dir, ignore_errors=True)

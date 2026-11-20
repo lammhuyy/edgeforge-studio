@@ -134,6 +134,7 @@ def run_convert_stage(
     store = ArtifactStore(art_root, workspace_root=ws_root)
     active_run_id = run_id or generate_run_id()
     current_stage: Any = "zoo"
+    tmp_dir: Path | None = None
 
     try:
         manifest, manifest_path = load_zoo_model_by_id(model_id, zoo_dir=zoo_root)
@@ -424,11 +425,6 @@ def run_convert_stage(
         )
         atomic_write_json(convert_dir / "manifest.json", convert_manifest.model_dump(mode="json"))
 
-        # Clean transient scratch dir on success
-        for leftover in tmp_dir.iterdir():
-            leftover.unlink(missing_ok=True)
-        tmp_dir.rmdir()
-
         return ConvertCliEnvelope(
             ok=True,
             data=ConvertCliData(
@@ -442,7 +438,7 @@ def run_convert_stage(
             error=None,
         )
     except EdgeForgeConvertError as exc:
-        if current_stage in ("source_to_onnx", "onnx_to_tflite_fp32"):
+        if current_stage in ("source_to_onnx", "onnx_to_tflite_fp32", "convert"):
             err_dir = store.stage_dir(model_id, active_run_id, str(current_stage))
             atomic_write_json(err_dir / "error.json", exc.structured_error.model_dump(mode="json"))
         return ConvertCliEnvelope(ok=False, data=None, error=exc.structured_error)
@@ -452,4 +448,10 @@ def run_convert_stage(
             message=f"Unexpected failure in {current_stage}: {type(exc).__name__}: {exc}",
             raw_log=str(exc),
         )
+        if current_stage in ("source_to_onnx", "onnx_to_tflite_fp32", "convert"):
+            err_dir = store.stage_dir(model_id, active_run_id, str(current_stage))
+            atomic_write_json(err_dir / "error.json", err.model_dump(mode="json"))
         return ConvertCliEnvelope(ok=False, data=None, error=err)
+    finally:
+        if tmp_dir is not None:
+            store.cleanup_scratch_dir(tmp_dir)

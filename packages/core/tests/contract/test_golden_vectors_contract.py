@@ -1,0 +1,171 @@
+"""Contract tests verifying single manifest-driven preprocessing against golden-vectors."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from referencing import Registry
+
+from edgeforge_core.manifest import ZooModelManifest
+from edgeforge_core.preprocess import (
+    load_golden_preprocess_vector,
+    preprocess_image_hwc,
+    preprocess_manifest_image,
+)
+from tests.conftest import CONTRACTS_ROOT, validate_against_contract_schema
+
+GOLDEN_PREPROCESS_FIXTURES = sorted(
+    (CONTRACTS_ROOT / "golden-vectors" / "fixtures" / "valid").glob("preprocess-vector--*.json")
+)
+
+
+def _flatten(nested: Any) -> list[float]:
+    if isinstance(nested, list):
+        out: list[float] = []
+        for item in nested:
+            out.extend(_flatten(item))
+        return out
+    return [float(nested)]
+
+
+def _tensor_shape(nested: Any) -> list[int]:
+    shape: list[int] = []
+    cur = nested
+    while isinstance(cur, list):
+        shape.append(len(cur))
+        cur = cur[0]
+    return shape
+
+
+@pytest.mark.parametrize("vector_path", GOLDEN_PREPROCESS_FIXTURES, ids=lambda p: p.name)
+def test_preprocess_matches_golden_vectors(
+    vector_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Single manifest-driven preprocessing matches every golden preprocess-vector within tolerance."""
+    raw = json.loads(vector_path.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        raw,
+        "golden-vectors/schemas/preprocess-vector.schema.json",
+        contracts_registry,
+    )
+    vector = load_golden_preprocess_vector(vector_path)
+
+    actual_tensor = preprocess_image_hwc(
+        vector.input_image.data,
+        src_color_order=vector.input_image.color_order,
+        preprocess=vector.preprocess,
+        target_height=vector.preprocess.target_height,
+        target_width=vector.preprocess.target_width,
+    )
+    assert _tensor_shape(actual_tensor) == vector.expected_tensor.shape
+
+    actual_flat = _flatten(actual_tensor)
+    expected_flat = _flatten(vector.expected_tensor.data)
+    assert len(actual_flat) == len(expected_flat)
+
+    atol = vector.tolerance.atol
+    rtol = vector.tolerance.rtol
+    for idx, (got, exp) in enumerate(zip(actual_flat, expected_flat, strict=True)):
+        limit = atol + rtol * abs(exp)
+        assert abs(got - exp) <= limit, (
+            f"[{vector.vector_id}] index={idx}: got={got}, expected={exp}, limit={limit}"
+        )
+
+    # Also verify ZooModelManifest delegation executes the exact same preprocessing path
+    manifest = ZooModelManifest.model_validate(
+        {
+            "schema_version": "1.1.0",
+            "id": "golden_delegate",
+            "display_name": "Golden Delegate",
+            "task": "classification",
+            "source": {
+                "framework": "pytorch",
+                "entrypoint": "edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
+                "weights": {
+                    "location": "/tmp/w.pt",
+                    "location_type": "local_path",
+                    "sha256": None,
+                    "committed_to_repo": False,
+                },
+                "license": "MIT",
+            },
+            "input": {
+                "shape": vector.expected_tensor.shape,
+                "dtype": "float32",
+                "layout_source": "NCHW",
+            },
+            "preprocess": {
+                "resize_mode": vector.preprocess.resize_mode,
+                "keep_aspect": vector.preprocess.keep_aspect,
+                "color_order": vector.preprocess.color_order,
+                "mean": vector.preprocess.mean,
+                "std": vector.preprocess.std,
+                "scale": vector.preprocess.scale,
+            },
+            "output": {"kind": "logits", "num_classes": 2, "labels": ["a", "b"]},
+            "datasets": {
+                "calibration": {"path": "/tmp/ds", "split": "train", "count": 1, "seed": 0},
+                "evaluation": {"path": "/tmp/ds", "split": "val", "count": 1, "seed": 0},
+            },
+            "metrics": ["top1"],
+            "quantization": {"default_modes": ["fp32"], "io_type": "float32"},
+            "export": {"opset": 17, "mcu_targets": ["cortex_m7_1m"]},
+        }
+    )
+    delegated = preprocess_manifest_image(
+        vector.input_image.data,
+        manifest,
+        src_color_order=vector.input_image.color_order,
+    )
+    assert _flatten(delegated) == actual_flat
+
+
+def test_preprocess_supports_resize_and_color_modes() -> None:
+    """Verify bilinear, nearest, letterbox resize and BGR->RGB / RGB->GRAY conversions."""
+    from edgeforge_core.manifest import PreprocessSpec
+
+    img_bgr = [
+        [[10, 20, 30], [40, 50, 60]],
+        [[70, 80, 90], [100, 110, 120]],
+    ]
+    for mode in ("bilinear", "nearest", "letterbox"):
+        spec = PreprocessSpec(
+            resize_mode=mode,  # type: ignore[arg-type]
+            keep_aspect=(mode == "letterbox"),
+            color_order="RGB",
+            mean=[0.0, 0.0, 0.0],
+            std=[1.0, 1.0, 1.0],
+            scale=1.0,
+        )
+        out = preprocess_image_hwc(
+            img_bgr,
+            src_color_order="BGR",
+            preprocess=spec,
+            target_height=4,
+            target_width=4,
+        )
+        assert _tensor_shape(out) == [1, 4, 4, 3]
+        if mode == "nearest":
+            # Top-left BGR [10, 20, 30] becomes RGB [30, 20, 10]
+            assert out[0][0][0] == pytest.approx([30.0, 20.0, 10.0])
+
+    gray_spec = PreprocessSpec(
+        resize_mode="none",
+        keep_aspect=False,
+        color_order="GRAY",
+        mean=[0.0],
+        std=[1.0],
+        scale=1.0,
+    )
+    gray_out = preprocess_image_hwc(
+        img_bgr,
+        src_color_order="RGB",
+        preprocess=gray_spec,
+        target_height=2,
+        target_width=2,
+    )
+    assert _tensor_shape(gray_out) == [1, 2, 2, 1]

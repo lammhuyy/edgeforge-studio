@@ -1,0 +1,143 @@
+"""Structured errors, CLI response envelopes, and converter diagnostic extractors."""
+
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from edgeforge_core.provenance import (
+    SAFE_ID_PATTERN,
+    SEMVER_PATTERN,
+    SHA256_PATTERN,
+    RunStageManifest,
+)
+
+ErrorStage = Literal[
+    "zoo",
+    "source_to_onnx",
+    "onnx_to_tflite_fp32",
+    "convert",
+    "quantize",
+    "evaluate",
+    "profile",
+    "export",
+    "pipeline",
+    "bench_import",
+    "report",
+    "doctor",
+]
+
+_OP_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"op_type\s*=\s*([A-Za-z0-9_.:-]+)"),
+    re.compile(r"Unsupported\s+(?:ONNX\s+)?(?:operator|op)\s*[:=]?\s*['\"]?([A-Za-z0-9_.:-]+)"),
+    re.compile(r"Exporting\s+the\s+operator\s+([A-Za-z0-9_.:-]+)\s+to\s+ONNX"),
+    re.compile(r"builtin=([A-Z0-9_]+)"),
+    re.compile(r"TFLITE_CUSTOM_OP\s*[:=]?\s*([A-Za-z0-9_.:-]+)"),
+)
+
+
+class StructuredError(BaseModel):
+    """Actionable failure payload conforming to contracts/core-facade/structured-error.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.1.0", pattern=SEMVER_PATTERN)
+    stage: ErrorStage
+    op_name_if_known: str | None = None
+    message: str = Field(min_length=1)
+    log_excerpt: str = ""
+    remediation: str = Field(min_length=1)
+
+
+class ConvertCliData(BaseModel):
+    """Successful payload for edgeforge convert --json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(pattern=SAFE_ID_PATTERN)
+    run_id: str = Field(pattern=SAFE_ID_PATTERN)
+    onnx_path_rel: str = Field(min_length=1)
+    tflite_fp32_path_rel: str = Field(min_length=1)
+    model_sha256: str = Field(pattern=SHA256_PATTERN)
+    manifest: RunStageManifest
+
+
+class ConvertCliEnvelope(BaseModel):
+    """CLI JSON envelope conforming to contracts/core-facade/schemas/cli-convert.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.1.0", pattern=SEMVER_PATTERN)
+    command: Literal["convert"] = "convert"
+    ok: bool
+    data: ConvertCliData | None = None
+    error: StructuredError | None = None
+
+    @model_validator(mode="after")
+    def _validate_ok_consistency(self) -> ConvertCliEnvelope:
+        if self.ok:
+            if self.data is None or self.error is not None:
+                raise ValueError("When ok is True, data must be populated and error must be None")
+        else:
+            if self.data is not None or self.error is None:
+                raise ValueError("When ok is False, data must be None and error must be populated")
+        return self
+
+
+class EdgeForgeConvertError(Exception):
+    """Domain exception wrapping an actionable StructuredError."""
+
+    def __init__(self, structured_error: StructuredError) -> None:
+        super().__init__(structured_error.message)
+        self.structured_error = structured_error
+
+
+def truncate_log_excerpt(raw_log: str, max_lines: int = 40, max_bytes: int = 4096) -> str:
+    """Return a bounded diagnostic tail of converter logs."""
+    cleaned = raw_log.strip()
+    if not cleaned:
+        return ""
+    lines = cleaned.splitlines()[-max_lines:]
+    joined = "\n".join(lines)
+    encoded = joined.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return joined
+    tail = encoded[-max_bytes:].decode("utf-8", errors="ignore")
+    return tail
+
+
+def extract_op_name(raw_log: str) -> str | None:
+    """Extract offending operator name from converter diagnostics if present."""
+    for pattern in _OP_PATTERNS:
+        match = pattern.search(raw_log)
+        if match:
+            op_name = match.group(1).strip()
+            if op_name:
+                return op_name
+    return None
+
+
+def build_stage_failure_error(
+    stage: ErrorStage,
+    message: str,
+    raw_log: str = "",
+    *,
+    op_name_if_known: str | None = None,
+    remediation: str | None = None,
+) -> StructuredError:
+    """Construct an actionable StructuredError with extracted op name and bounded log."""
+    detected_op = op_name_if_known if op_name_if_known is not None else extract_op_name(raw_log)
+    excerpt = truncate_log_excerpt(raw_log)
+    default_remediation = (
+        f"Inspect {stage} stage diagnostics and verify model opset/operator support "
+        "or manifest export.parity_atol settings."
+    )
+    return StructuredError(
+        stage=stage,
+        op_name_if_known=detected_op,
+        message=message,
+        log_excerpt=excerpt,
+        remediation=remediation or default_remediation,
+    )

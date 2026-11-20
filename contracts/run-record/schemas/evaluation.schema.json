@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/run-record/evaluation.schema.json",
+  "title": "Run Evaluation Report",
+  "description": "Accuracy, size, and MCU deployability report separating framework conversion loss from quantization loss.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "model_id",
+    "run_id",
+    "task",
+    "execution_device",
+    "dataset_provenance",
+    "conversion_loss",
+    "variants"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "model_id": {
+      "$ref": "#/$defs/safe_id"
+    },
+    "run_id": {
+      "$ref": "#/$defs/safe_id"
+    },
+    "task": {
+      "type": "string",
+      "enum": ["classification", "detection", "audio_classification"]
+    },
+    "execution_device": {
+      "type": "string",
+      "const": "cpu"
+    },
+    "dataset_provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "split",
+        "sample_count",
+        "is_fallback_dataset",
+        "fallback_label"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "split": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sample_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "is_fallback_dataset": {
+          "type": "boolean"
+        },
+        "fallback_label": {
+          "type": ["string", "null"]
+        }
+      },
+      "if": {
+        "properties": {
+          "is_fallback_dataset": {
+            "const": true
+          }
+        },
+        "required": ["is_fallback_dataset"]
+      },
+      "then": {
+        "properties": {
+          "fallback_label": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "conversion_loss": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_framework",
+        "metric_name",
+        "source_fp32_value",
+        "tflite_fp32_value",
+        "absolute_drop_pp",
+        "relative_drop_pct"
+      ],
+      "properties": {
+        "source_framework": {
+          "type": "string",
+          "enum": ["pytorch", "keras", "onnx"]
+        },
+        "metric_name": {
+          "$ref": "#/$defs/metric_name"
+        },
+        "source_fp32_value": {
+          "type": "number"
+        },
+        "tflite_fp32_value": {
+          "type": "number"
+        },
+        "absolute_drop_pp": {
+          "type": "number"
+        },
+        "relative_drop_pct": {
+          "type": "number"
+        }
+      }
+    },
+    "variants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/variant_evaluation"
+      }
+    }
+  },
+  "$defs": {
+    "safe_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "metric_name": {
+      "type": "string",
+      "enum": ["top1", "top5", "mAP@50", "audio_top1"]
+    },
+    "variant_evaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "variant",
+        "model_sha256",
+        "metrics",
+        "primary_metric_name",
+        "quantization_loss",
+        "file_size_bytes",
+        "compression_ratio",
+        "eval_wall_time_sec",
+        "mcu_deployable",
+        "mcu_deployable_reason"
+      ],
+      "properties": {
+        "variant": {
+          "type": "string",
+          "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"]
+        },
+        "model_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "metrics": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "top1": { "type": "number", "minimum": 0, "maximum": 100 },
+            "top5": { "type": "number", "minimum": 0, "maximum": 100 },
+            "mAP@50": { "type": "number", "minimum": 0, "maximum": 100 },
+            "audio_top1": { "type": "number", "minimum": 0, "maximum": 100 }
+          }
+        },
+        "primary_metric_name": {
+          "$ref": "#/$defs/metric_name"
+        },
+        "quantization_loss": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "baseline_variant",
+            "absolute_drop_pp",
+            "relative_drop_pct"
+          ],
+          "properties": {
+            "baseline_variant": {
+              "type": "string",
+              "const": "fp32"
+            },
+            "absolute_drop_pp": {
+              "type": "number"
+            },
+            "relative_drop_pct": {
+              "type": "number"
+            }
+          }
+        },
+        "file_size_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "compression_ratio": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "eval_wall_time_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "mcu_deployable": {
+          "type": "boolean"
+        },
+        "mcu_deployable_reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

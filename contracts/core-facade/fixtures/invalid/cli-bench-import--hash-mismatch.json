@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0.0",
+  "command": "bench import",
+  "ok": true,
+  "data": {
+    "model_id": "mobilenetv2",
+    "run_id": "run_20261120_001",
+    "imported_report_path_rel": "artifacts/mobilenetv2/run_20261120_001/bench/rpi5.json",
+    "model_sha256_matched": false,
+    "validity": "VALID",
+    "flagged_warnings": [],
+    "report": {}
+  },
+  "error": null
+}

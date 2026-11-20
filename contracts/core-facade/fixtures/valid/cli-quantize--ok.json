@@ -1,0 +1,18 @@
+{
+  "schema_version": "1.0.0",
+  "command": "quantize",
+  "ok": true,
+  "data": {
+    "model_id": "mobilenetv2",
+    "run_id": "run_20261120_001",
+    "variants": [
+      {
+        "variant": "int8_full",
+        "tflite_path_rel": "artifacts/mobilenetv2/run_20261120_001/quantize/mobilenetv2_int8_full.tflite",
+        "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "file_size_bytes": 3590000
+      }
+    ]
+  },
+  "error": null
+}

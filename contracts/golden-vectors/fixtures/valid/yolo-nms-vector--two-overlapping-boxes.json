@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0.0",
+  "vector_id": "yolo_nms_two_boxes",
+  "description": "Three raw cxcywh candidate boxes across two classes where class 0 lower-score box is suppressed by NMS.",
+  "raw_output": {
+    "shape": [1, 6, 3],
+    "layout": "cxcywh_scores",
+    "data": [
+      [
+        [100.0, 104.0, 200.0],
+        [100.0, 102.0, 200.0],
+        [40.0, 40.0, 20.0],
+        [40.0, 40.0, 20.0],
+        [0.92, 0.65, 0.05],
+        [0.03, 0.04, 0.81]
+      ]
+    ]
+  },
+  "params": {
+    "conf_threshold": 0.25,
+    "iou_threshold": 0.45,
+    "max_detections": 100,
+    "input_width": 320,
+    "input_height": 320
+  },
+  "expected_boxes": [
+    {
+      "xyxy": [80.0, 80.0, 120.0, 120.0],
+      "class_id": 0,
+      "score": 0.92
+    },
+    {
+      "xyxy": [190.0, 190.0, 210.0, 210.0],
+      "class_id": 1,
+      "score": 0.81
+    }
+  ],
+  "tolerance": {
+    "coord_atol": 0.01,
+    "score_atol": 0.0001
+  }
+}

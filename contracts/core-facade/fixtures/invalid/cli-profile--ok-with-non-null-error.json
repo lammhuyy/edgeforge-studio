@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0.0",
+  "command": "profile",
+  "ok": true,
+  "data": {
+    "profile_path_rel": "artifacts/mobilenetv2/run_20261120_001/profile/profile.json",
+    "profile": {}
+  },
+  "error": {
+    "schema_version": "1.0.0",
+    "stage": "profile",
+    "op_name_if_known": null,
+    "message": "err",
+    "log_excerpt": "",
+    "remediation": "fix"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0.0",
+  "command": "zoo list",
+  "ok": true,
+  "data": null,
+  "error": null
+}

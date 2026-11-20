@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0.0",
+  "command": "export",
+  "ok": true,
+  "data": {
+    "bundle_dir_rel": "artifacts/dscnn/run_20261120_010/export/int8_full",
+    "tflite_path_rel": "artifacts/dscnn/run_20261120_010/export/int8_full/model.tflite"
+  },
+  "error": null
+}

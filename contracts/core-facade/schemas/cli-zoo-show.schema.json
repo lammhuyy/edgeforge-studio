@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/core-facade/cli-zoo-show.schema.json",
+  "title": "CLI JSON Output: zoo show",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "command", "ok", "data", "error"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "command": { "type": "string", "const": "zoo show" },
+    "ok": { "type": "boolean" },
+    "data": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["manifest"],
+          "properties": {
+            "manifest": {
+              "$ref": "https://edgeforge.local/contracts/zoo-manifest/model-manifest.schema.json"
+            }
+          }
+        }
+      ]
+    },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "https://edgeforge.local/contracts/core-facade/structured-error.schema.json" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+      "then": { "properties": { "data": { "type": "object" }, "error": { "type": "null" } } },
+      "else": { "properties": { "data": { "type": "null" }, "error": { "type": "object" } } }
+    }
+  ]
+}

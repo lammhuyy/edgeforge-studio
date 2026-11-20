@@ -1,0 +1,6 @@
+{
+  "schema_version": "1.0.0",
+  "id": "rpi5_lab_01",
+  "name": "Raspberry Pi 5 Lab Node",
+  "base_url": "http://192.168.1.50:8787"
+}

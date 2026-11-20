@@ -1,0 +1,8 @@
+schema_version: "1.0.0"
+name: cortex_m7_1m
+core: M7
+total_flash_bytes: 1048576
+total_sram_bytes: 524288
+reserved_sram_pct: 15.0
+cmsis_nn_available: true
+dsp_available: true

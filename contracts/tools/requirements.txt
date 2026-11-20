@@ -1,0 +1,5 @@
+jsonschema[format-nongpl]>=4.23,<5
+referencing>=0.35,<1
+openapi-spec-validator>=0.7,<1
+PyYAML>=6.0,<7
+pytest>=8.0,<9

@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/bench-report/bench-report.schema.json",
+  "title": "Edge Benchmark Report",
+  "description": "Hardware benchmark measurement report emitted by edgeforge_edge on Raspberry Pi 5.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "timestamp_utc",
+    "device",
+    "os",
+    "runtime_versions",
+    "model",
+    "config",
+    "latency_ms",
+    "preprocess_ms",
+    "postprocess_ms",
+    "fps",
+    "memory_mb",
+    "thermals",
+    "throttle_flags",
+    "provenance",
+    "validity",
+    "invalid_reasons"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hostname", "model", "cpu_arch", "cpu_cores", "total_ram_mb"],
+      "properties": {
+        "hostname": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "cpu_arch": { "type": "string", "minLength": 1 },
+        "cpu_cores": { "type": "integer", "minimum": 1 },
+        "total_ram_mb": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "os": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "kernel"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "kernel": { "type": "string", "minLength": 1 }
+      }
+    },
+    "runtime_versions": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model_id", "model_sha256", "variant", "file_size_bytes"],
+      "properties": {
+        "model_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+        },
+        "model_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "variant": {
+          "type": "string",
+          "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"]
+        },
+        "file_size_bytes": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "threads",
+        "delegate",
+        "delegate_enabled",
+        "cpu_governor",
+        "warmup_runs",
+        "measured_runs",
+        "seed"
+      ],
+      "properties": {
+        "threads": { "type": "integer", "minimum": 1 },
+        "delegate": { "type": "string", "minLength": 1 },
+        "delegate_enabled": { "type": "boolean" },
+        "cpu_governor": { "type": "string", "minLength": 1 },
+        "warmup_runs": { "type": "integer", "minimum": 0 },
+        "measured_runs": { "type": "integer", "minimum": 1 },
+        "seed": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "latency_ms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mean", "median", "p95", "p99", "min", "max", "std"],
+      "properties": {
+        "mean": { "type": "number", "minimum": 0 },
+        "median": { "type": "number", "minimum": 0 },
+        "p95": { "type": "number", "minimum": 0 },
+        "p99": { "type": "number", "minimum": 0 },
+        "min": { "type": "number", "minimum": 0 },
+        "max": { "type": "number", "minimum": 0 },
+        "std": { "type": "number", "minimum": 0 }
+      }
+    },
+    "preprocess_ms": { "type": "number", "minimum": 0 },
+    "postprocess_ms": { "type": "number", "minimum": 0 },
+    "fps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inference_only", "end_to_end"],
+      "properties": {
+        "inference_only": { "type": "number", "exclusiveMinimum": 0 },
+        "end_to_end": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "memory_mb": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["peak_rss_mb", "model_load_rss_delta_mb"],
+      "properties": {
+        "peak_rss_mb": { "type": "number", "exclusiveMinimum": 0 },
+        "model_load_rss_delta_mb": { "type": "number", "minimum": 0 }
+      }
+    },
+    "thermals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["soc_temp_before_c", "soc_temp_after_c"],
+      "properties": {
+        "soc_temp_before_c": { "type": "number" },
+        "soc_temp_after_c": { "type": "number" }
+      }
+    },
+    "throttle_flags": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "raw_hex",
+        "under_voltage_now",
+        "freq_capped_now",
+        "throttled_now",
+        "soft_temp_limit_now",
+        "under_voltage_occurred",
+        "freq_capped_occurred",
+        "throttled_occurred",
+        "soft_temp_limit_occurred"
+      ],
+      "properties": {
+        "raw_hex": { "type": "string", "pattern": "^0x[0-9a-fA-F]+$" },
+        "under_voltage_now": { "type": "boolean" },
+        "freq_capped_now": { "type": "boolean" },
+        "throttled_now": { "type": "boolean" },
+        "soft_temp_limit_now": { "type": "boolean" },
+        "under_voltage_occurred": { "type": "boolean" },
+        "freq_capped_occurred": { "type": "boolean" },
+        "throttled_occurred": { "type": "boolean" },
+        "soft_temp_limit_occurred": { "type": "boolean" }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "git_commit_sha",
+        "git_dirty",
+        "input_hashes",
+        "wall_clock_duration_sec"
+      ],
+      "properties": {
+        "git_commit_sha": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{7,40}$"
+        },
+        "git_dirty": { "type": "boolean" },
+        "input_hashes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "sha256"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+            }
+          }
+        },
+        "wall_clock_duration_sec": { "type": "number", "minimum": 0 }
+      }
+    },
+    "validity": {
+      "type": "string",
+      "enum": ["VALID", "INVALID"]
+    },
+    "invalid_reasons": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["throttle_flags"],
+        "properties": {
+          "throttle_flags": {
+            "anyOf": [
+              { "required": ["under_voltage_now"], "properties": { "under_voltage_now": { "const": true } } },
+              { "required": ["freq_capped_now"], "properties": { "freq_capped_now": { "const": true } } },
+              { "required": ["throttled_now"], "properties": { "throttled_now": { "const": true } } },
+              { "required": ["soft_temp_limit_now"], "properties": { "soft_temp_limit_now": { "const": true } } },
+              { "required": ["under_voltage_occurred"], "properties": { "under_voltage_occurred": { "const": true } } },
+              { "required": ["freq_capped_occurred"], "properties": { "freq_capped_occurred": { "const": true } } },
+              { "required": ["throttled_occurred"], "properties": { "throttled_occurred": { "const": true } } },
+              { "required": ["soft_temp_limit_occurred"], "properties": { "soft_temp_limit_occurred": { "const": true } } }
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "validity": { "const": "INVALID" },
+          "invalid_reasons": { "minItems": 1 }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["validity"],
+        "properties": { "validity": { "const": "INVALID" } }
+      },
+      "then": {
+        "properties": { "invalid_reasons": { "minItems": 1 } }
+      }
+    },
+    {
+      "if": {
+        "required": ["validity"],
+        "properties": { "validity": { "const": "VALID" } }
+      },
+      "then": {
+        "properties": { "invalid_reasons": { "maxItems": 0 } }
+      }
+    }
+  ]
+}

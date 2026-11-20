@@ -1,0 +1,32 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "mobilenetv2",
+  "run_id": "run_20261120_001",
+  "task": "classification",
+  "execution_device": "cpu",
+  "dataset_provenance": {
+    "name": "imagenette_val",
+    "split": "val",
+    "sample_count": 500,
+    "is_fallback_dataset": false,
+    "fallback_label": null
+  },
+  "variants": [
+    {
+      "variant": "fp32",
+      "model_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "metrics": { "top1": 71.6 },
+      "primary_metric_name": "top1",
+      "quantization_loss": {
+        "baseline_variant": "fp32",
+        "absolute_drop_pp": 0.0,
+        "relative_drop_pct": 0.0
+      },
+      "file_size_bytes": 13984016,
+      "compression_ratio": 1.0,
+      "eval_wall_time_sec": 18.4,
+      "mcu_deployable": false,
+      "mcu_deployable_reason": "contains float ops"
+    }
+  ]
+}

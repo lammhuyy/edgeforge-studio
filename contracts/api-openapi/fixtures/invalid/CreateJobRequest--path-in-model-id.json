@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "../../etc/passwd",
+  "modes": ["int8_full"],
+  "targets": ["cortex_m7_1m"],
+  "stages": ["convert"]
+}

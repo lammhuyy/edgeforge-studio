@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "yolov8n",
+  "run_id": "run_20261120_003",
+  "task": "detection",
+  "execution_device": "cpu",
+  "dataset_provenance": {
+    "name": "synthetic_detection_fallback",
+    "split": "val",
+    "sample_count": 32,
+    "is_fallback_dataset": true,
+    "fallback_label": "FALLBACK_SYNTHETIC_DATASET: not representative of COCO val2017 accuracy"
+  },
+  "conversion_loss": {
+    "source_framework": "pytorch",
+    "metric_name": "mAP@50",
+    "source_fp32_value": 52.0,
+    "tflite_fp32_value": 51.5,
+    "absolute_drop_pp": 0.5,
+    "relative_drop_pct": 0.96
+  },
+  "variants": [
+    {
+      "variant": "fp32",
+      "model_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "metrics": { "mAP@50": 51.5 },
+      "primary_metric_name": "mAP@50",
+      "quantization_loss": {
+        "baseline_variant": "fp32",
+        "absolute_drop_pp": 0.0,
+        "relative_drop_pct": 0.0
+      },
+      "file_size_bytes": 12800000,
+      "compression_ratio": 1.0,
+      "eval_wall_time_sec": 22.1,
+      "mcu_deployable": false,
+      "mcu_deployable_reason": "contains float ops"
+    }
+  ]
+}

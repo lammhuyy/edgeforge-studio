@@ -1,0 +1,8 @@
+schema_version: "1.0.0"
+name: cortex_m0_tiny
+core: M0
+total_flash_bytes: 262144
+total_sram_bytes: 32768
+reserved_sram_pct: 20.0
+cmsis_nn_available: false
+dsp_available: false

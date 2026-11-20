@@ -1,0 +1,49 @@
+schema_version: "1.0.0"
+id: yolov8n
+display_name: YOLOv8n (Missing License)
+task: detection
+source:
+  framework: pytorch
+  entrypoint: ultralytics.YOLO
+  weights:
+    location: /var/lib/edgeforge/weights/yolov8n.pt
+    location_type: local_path
+    sha256: null
+    committed_to_repo: false
+input:
+  shape: [1, 320, 320, 3]
+  dtype: float32
+  layout_source: NCHW
+preprocess:
+  resize_mode: letterbox
+  keep_aspect: true
+  color_order: RGB
+  mean: [0.0, 0.0, 0.0]
+  std: [1.0, 1.0, 1.0]
+  scale: 0.00392156862745098
+output:
+  kind: yolo_raw
+  num_classes: 1
+  labels:
+    - person
+datasets:
+  calibration:
+    path: /var/lib/edgeforge/datasets/coco128
+    split: train
+    count: 32
+    seed: 1
+  evaluation:
+    path: /var/lib/edgeforge/datasets/coco128
+    split: val
+    count: 32
+    seed: 2
+metrics:
+  - mAP@50
+quantization:
+  default_modes:
+    - fp32
+  io_type: float32
+export:
+  opset: 17
+  mcu_targets:
+    - cortex_m7_1m

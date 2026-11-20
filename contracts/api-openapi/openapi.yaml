@@ -1,0 +1,780 @@
+openapi: "3.1.0"
+jsonSchemaDialect: "https://json-schema.org/draft/2020-12/schema"
+info:
+  title: EdgeForge Studio Host API
+  version: "1.0.0"
+  description: >
+    LAN-only REST and WebSocket API under /api/v1 for orchestrating core
+    pipeline stages, inspecting reports/profiles, managing devices, and importing
+    Raspberry Pi 5 benchmark results. Clients exchange resource IDs only—never
+    filesystem paths.
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local host API server (LAN-only deployment)
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/models:
+    get:
+      operationId: listModels
+      summary: List curated zoo models
+      responses:
+        "200":
+          description: Curated model list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelListResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/v1/models/{id}:
+    get:
+      operationId: getModel
+      summary: Get single curated model manifest and metadata
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Model details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelDetailResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/v1/jobs:
+    post:
+      operationId: createJob
+      summary: Enqueue a pipeline or stage job (single active job concurrency; extras queue)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateJobRequest"
+      responses:
+        "202":
+          description: Job queued or started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    get:
+      operationId: listJobs
+      summary: List pipeline jobs
+      responses:
+        "200":
+          description: Job list
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobListResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/v1/jobs/{id}:
+    get:
+      operationId: getJob
+      summary: Get status of a specific job
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Job record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/v1/jobs/{id}/cancel:
+    post:
+      operationId: cancelJob
+      summary: Cancel a queued or running job
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Updated cancelled job record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/jobs/{id}/logs:
+    get:
+      operationId: getJobLogs
+      summary: Fetch recorded log lines for a job
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Job log entries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobLogsResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/v1/jobs/{id}/stream:
+    get:
+      operationId: streamJobEvents
+      summary: WebSocket stream for real-time job events
+      description: >
+        Upgrades to WebSocket (WS /api/v1/jobs/{id}/stream). Each text frame is a
+        JSON payload conforming to contracts/api-openapi/schemas/ws-event.schema.json.
+      x-websocket: true
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "101":
+          description: Switching Protocols to WebSocket stream emitting WsEvent JSON frames
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/v1/runs/{id}/report:
+    get:
+      operationId: getRunReport
+      summary: Get evaluation and imported benchmark report for a run
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      responses:
+        "200":
+          description: Run evaluation and benchmark summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunReportResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/v1/runs/{id}/profile:
+    get:
+      operationId: getRunProfile
+      summary: Get static MCU profile for a run
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+        - name: variant
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/Variant"
+      responses:
+        "200":
+          description: Static MCU profile report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunProfileResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/v1/runs/{id}/export:
+    get:
+      operationId: exportRunBundle
+      summary: Get firmware export bundle descriptor or archive reference for a run
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+        - name: mode
+          in: query
+          required: true
+          schema:
+            $ref: "#/components/schemas/Variant"
+        - name: target
+          in: query
+          required: true
+          schema:
+            $ref: "#/components/schemas/SafeId"
+      responses:
+        "200":
+          description: Firmware bundle metadata and artifact reference
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportBundleResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+
+  /api/v1/devices:
+    get:
+      operationId: listDevices
+      summary: List registered Raspberry Pi 5 edge targets
+      responses:
+        "200":
+          description: Registered devices
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeviceListResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+    post:
+      operationId: registerDevice
+      summary: Register a LAN edge device for optional remote benchmarking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceCreateRequest"
+      responses:
+        "201":
+          description: Device registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Device"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/devices/{id}/benchmark:
+    post:
+      operationId: startDeviceBenchmark
+      summary: Trigger a benchmark run on a registered Raspberry Pi 5 agent
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeviceBenchmarkRequest"
+      responses:
+        "202":
+          description: Device benchmark job scheduled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+
+  /api/v1/benchmarks/import:
+    post:
+      operationId: importBenchmarkReport
+      summary: Import a bench-report JSON payload with strict SHA-256 hash verification (5 MB max upload)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BenchmarkImportRequest"
+      responses:
+        "201":
+          description: Benchmark report verified and imported (INVALID/throttled reports remain flagged)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BenchmarkImportResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "413":
+          description: Payload exceeds configured 5 MB JSON ceiling
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "415":
+          description: Unsupported media type; expected application/json
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: API health check
+      responses:
+        "200":
+          description: Service health status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /api/v1/doctor:
+    get:
+      operationId: getDoctor
+      summary: Host toolchain and environment diagnostics via core-facade
+      responses:
+        "200":
+          description: Diagnostics summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DoctorResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Bearer token supplied via environment variable (LAN-only deployment).
+
+  parameters:
+    ResourceId:
+      name: id
+      in: path
+      required: true
+      description: Safe alphanumeric/dot/underscore/hyphen identifier (never a filesystem path).
+      schema:
+        $ref: "#/components/schemas/SafeId"
+
+  responses:
+    UnauthorizedError:
+      description: Missing or invalid bearer token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    NotFoundError:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    ConflictError:
+      description: State or concurrency conflict
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+    ValidationError:
+      description: Request payload failed schema or hash verification
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiError"
+
+  schemas:
+    SchemaVersion:
+      type: string
+      pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    SafeId:
+      type: string
+      pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    Sha256:
+      type: string
+      pattern: "^[a-f0-9]{64}$"
+    Variant:
+      type: string
+      enum: ["fp32", "fp16", "int8_dynamic", "int8_full"]
+    StageName:
+      type: string
+      enum: ["convert", "quantize", "evaluate", "profile", "export", "pipeline", "report"]
+    JobState:
+      type: string
+      enum: ["queued", "running", "succeeded", "failed", "cancelled", "interrupted"]
+
+    ApiError:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "code", "message", "details"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        code:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+        details:
+          type: ["object", "null"]
+
+    ModelSummary:
+      type: object
+      additionalProperties: false
+      required: ["id", "display_name", "task", "framework", "license"]
+      properties:
+        id:
+          $ref: "#/components/schemas/SafeId"
+        display_name:
+          type: string
+          minLength: 1
+        task:
+          type: string
+          enum: ["classification", "detection", "audio_classification"]
+        framework:
+          type: string
+          enum: ["pytorch", "keras", "onnx"]
+        license:
+          type: string
+          minLength: 1
+
+    ModelListResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "models"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        models:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModelSummary"
+
+    ModelDetailResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "manifest"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        manifest:
+          $ref: "../zoo-manifest/schemas/model-manifest.schema.json"
+
+    CreateJobRequest:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "model_id", "modes", "targets", "stages"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        model_id:
+          $ref: "#/components/schemas/SafeId"
+        modes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/Variant"
+        targets:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/SafeId"
+        stages:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/StageName"
+
+    Job:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - id
+        - model_id
+        - run_id
+        - modes
+        - targets
+        - stages
+        - state
+        - created_at
+        - updated_at
+        - error
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        id:
+          $ref: "#/components/schemas/SafeId"
+        model_id:
+          $ref: "#/components/schemas/SafeId"
+        run_id:
+          $ref: "#/components/schemas/SafeId"
+        modes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Variant"
+        targets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SafeId"
+        stages:
+          type: array
+          items:
+            $ref: "#/components/schemas/StageName"
+        state:
+          $ref: "#/components/schemas/JobState"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        error:
+          oneOf:
+            - type: "null"
+            - $ref: "../core-facade/schemas/structured-error.schema.json"
+
+    JobListResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "jobs"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        jobs:
+          type: array
+          items:
+            $ref: "#/components/schemas/Job"
+
+    JobLogsResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "job_id", "events"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        job_id:
+          $ref: "#/components/schemas/SafeId"
+        events:
+          type: array
+          items:
+            $ref: "./schemas/ws-event.schema.json"
+
+    RunReportResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "run_id", "evaluation", "benchmarks"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        run_id:
+          $ref: "#/components/schemas/SafeId"
+        evaluation:
+          $ref: "../run-record/schemas/evaluation.schema.json"
+        benchmarks:
+          type: array
+          items:
+            $ref: "../bench-report/schemas/bench-report.schema.json"
+
+    RunProfileResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "run_id", "profiles"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        run_id:
+          $ref: "#/components/schemas/SafeId"
+        profiles:
+          type: array
+          minItems: 1
+          items:
+            $ref: "../run-record/schemas/profile.schema.json"
+
+    ExportBundleResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "run_id", "mode", "target", "bundle_sha256", "metadata"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        run_id:
+          $ref: "#/components/schemas/SafeId"
+        mode:
+          $ref: "#/components/schemas/Variant"
+        target:
+          $ref: "#/components/schemas/SafeId"
+        bundle_sha256:
+          $ref: "#/components/schemas/Sha256"
+        metadata:
+          $ref: "../model-metadata/schemas/model-metadata.schema.json"
+
+    DeviceCreateRequest:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "id", "name", "base_url"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        id:
+          $ref: "#/components/schemas/SafeId"
+        name:
+          type: string
+          minLength: 1
+        base_url:
+          type: string
+          format: uri
+
+    Device:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "id", "name", "base_url", "status"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        id:
+          $ref: "#/components/schemas/SafeId"
+        name:
+          type: string
+          minLength: 1
+        base_url:
+          type: string
+          format: uri
+        status:
+          type: string
+          enum: ["online", "offline", "busy", "unknown"]
+
+    DeviceListResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "devices"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        devices:
+          type: array
+          items:
+            $ref: "#/components/schemas/Device"
+
+    DeviceBenchmarkRequest:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "run_id", "variant", "threads", "delegate_enabled", "warmup_runs", "measured_runs"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        run_id:
+          $ref: "#/components/schemas/SafeId"
+        variant:
+          $ref: "#/components/schemas/Variant"
+        threads:
+          type: integer
+          minimum: 1
+        delegate_enabled:
+          type: boolean
+        warmup_runs:
+          type: integer
+          minimum: 0
+        measured_runs:
+          type: integer
+          minimum: 1
+
+    BenchmarkImportRequest:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "run_id", "report"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        run_id:
+          $ref: "#/components/schemas/SafeId"
+        report:
+          $ref: "../bench-report/schemas/bench-report.schema.json"
+
+    BenchmarkImportResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "run_id", "model_sha256", "validity", "flagged_warnings"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        run_id:
+          $ref: "#/components/schemas/SafeId"
+        model_sha256:
+          $ref: "#/components/schemas/Sha256"
+        validity:
+          type: string
+          enum: ["VALID", "INVALID"]
+        flagged_warnings:
+          type: array
+          items:
+            type: string
+            minLength: 1
+
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "status", "active_job_id", "queued_jobs"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        status:
+          type: string
+          enum: ["ok", "degraded"]
+        active_job_id:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/SafeId"
+        queued_jobs:
+          type: integer
+          minimum: 0
+
+    DoctorResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "healthy", "python_version", "tools", "checks"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        healthy:
+          type: boolean
+        python_version:
+          type: string
+          minLength: 1
+        tools:
+          type: object
+          minProperties: 1
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required: ["available", "version"]
+            properties:
+              available:
+                type: boolean
+              version:
+                type: ["string", "null"]
+        checks:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: ["name", "status", "detail"]
+            properties:
+              name:
+                type: string
+                minLength: 1
+              status:
+                type: string
+                enum: ["ok", "warn", "fail"]
+              detail:
+                type: string
+                minLength: 1

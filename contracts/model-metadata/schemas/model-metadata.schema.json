@@ -1,0 +1,320 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/model-metadata/model-metadata.schema.json",
+  "title": "Firmware Bundle Model Metadata",
+  "description": "Descriptor model_metadata.json packaged inside exported firmware bundles.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "model_id",
+    "run_id",
+    "variant",
+    "model_sha256",
+    "analysis_mode",
+    "inputs",
+    "outputs",
+    "preprocess",
+    "labels",
+    "operators",
+    "arena_estimates",
+    "flash_estimate",
+    "target_verdicts",
+    "operator_resolver_snippet",
+    "mcu_ready",
+    "mcu_ready_reasons"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "model_id": {
+      "$ref": "#/$defs/safe_id"
+    },
+    "run_id": {
+      "$ref": "#/$defs/safe_id"
+    },
+    "variant": {
+      "type": "string",
+      "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"]
+    },
+    "model_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "analysis_mode": {
+      "type": "string",
+      "const": "static_analysis_only"
+    },
+    "inputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/io_tensor"
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/io_tensor"
+      }
+    },
+    "preprocess": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resize_mode",
+        "keep_aspect",
+        "color_order",
+        "mean",
+        "std",
+        "scale"
+      ],
+      "properties": {
+        "resize_mode": {
+          "type": "string",
+          "enum": ["bilinear", "letterbox", "nearest", "none"]
+        },
+        "keep_aspect": {
+          "type": "boolean"
+        },
+        "color_order": {
+          "type": "string",
+          "enum": ["RGB", "BGR", "GRAY", "NONE"]
+        },
+        "mean": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number" }
+        },
+        "std": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "labels": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "operators": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "builtin_code",
+          "version",
+          "custom_op_name",
+          "classification"
+        ],
+        "properties": {
+          "builtin_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "custom_op_name": {
+            "type": ["string", "null"]
+          },
+          "classification": {
+            "type": "string",
+            "enum": ["OPTIMIZED", "REFERENCE", "UNSUPPORTED", "UNKNOWN"]
+          }
+        }
+      }
+    },
+    "arena_estimates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lower_bound_bytes",
+        "planned_estimate_bytes",
+        "label",
+        "alignment_bytes"
+      ],
+      "properties": {
+        "lower_bound_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "planned_estimate_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "label": {
+          "type": "string",
+          "const": "estimate"
+        },
+        "alignment_bytes": {
+          "type": "integer",
+          "const": 16
+        }
+      }
+    },
+    "flash_estimate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bytes", "label", "folded_into_arena"],
+      "properties": {
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "label": {
+          "type": "string",
+          "const": "estimate"
+        },
+        "folded_into_arena": {
+          "type": "boolean",
+          "const": false
+        }
+      }
+    },
+    "target_verdicts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target_name",
+          "verdict",
+          "verdict_label",
+          "margin_pct",
+          "limiting_resource"
+        ],
+        "properties": {
+          "target_name": {
+            "$ref": "#/$defs/safe_id"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": ["FITS", "FITS_WITH_MARGIN", "DOES_NOT_FIT"]
+          },
+          "verdict_label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "margin_pct": {
+            "type": "number"
+          },
+          "limiting_resource": {
+            "type": "string",
+            "enum": ["Flash", "SRAM"]
+          }
+        }
+      }
+    },
+    "operator_resolver_snippet": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mcu_ready": {
+      "type": "boolean"
+    },
+    "mcu_ready_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "operators": {
+        "contains": {
+          "type": "object",
+          "required": ["classification"],
+          "properties": {
+            "classification": {
+              "const": "UNSUPPORTED"
+            }
+          }
+        }
+      }
+    },
+    "required": ["operators"]
+  },
+  "then": {
+    "properties": {
+      "mcu_ready": {
+        "const": false
+      },
+      "mcu_ready_reasons": {
+        "minItems": 1
+      }
+    }
+  },
+  "$defs": {
+    "safe_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "io_tensor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "shape", "dtype", "scale", "zero_point", "per_channel"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "shape": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": -1
+          }
+        },
+        "dtype": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scale": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          ]
+        },
+        "zero_point": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "integer" }
+            }
+          ]
+        },
+        "per_channel": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

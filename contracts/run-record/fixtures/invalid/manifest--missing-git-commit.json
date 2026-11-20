@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "mobilenetv2",
+  "run_id": "run_20261120_001",
+  "stage": "convert",
+  "inputs": [
+    {
+      "name": "mobilenetv2_weights",
+      "path_rel": "cache/weights/mobilenetv2.pt",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "size_bytes": 14189568
+    }
+  ],
+  "outputs": [],
+  "tool_versions": {
+    "edgeforge_core": "0.1.0"
+  },
+  "parameters": {},
+  "seed": 42,
+  "git": {
+    "dirty": false
+  },
+  "timestamp_utc": "2026-11-20T15:00:00Z",
+  "duration_sec": 1.2,
+  "rerun_comparison": null
+}

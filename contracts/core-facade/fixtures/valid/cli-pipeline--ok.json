@@ -1,0 +1,19 @@
+{
+  "schema_version": "1.0.0",
+  "command": "pipeline",
+  "ok": true,
+  "data": {
+    "model_id": "mobilenetv2",
+    "run_id": "run_20261120_001",
+    "stages_completed": ["convert", "quantize", "evaluate", "profile", "export", "report"],
+    "artifact_root_rel": "artifacts/mobilenetv2/run_20261120_001",
+    "evaluation_path_rel": "artifacts/mobilenetv2/run_20261120_001/evaluate/evaluation.json",
+    "profile_paths_rel": [
+      "artifacts/mobilenetv2/run_20261120_001/profile/int8_full/profile.json"
+    ],
+    "export_dirs_rel": [
+      "artifacts/mobilenetv2/run_20261120_001/export/int8_full"
+    ]
+  },
+  "error": null
+}

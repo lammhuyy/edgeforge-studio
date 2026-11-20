@@ -1,0 +1,63 @@
+schema_version: "1.0.0"
+id: dscnn
+display_name: DS-CNN (Keyword Spotting)
+task: audio_classification
+source:
+  framework: onnx
+  entrypoint: edgeforge_zoo.dscnn_kws
+  weights:
+    location: /var/lib/edgeforge/weights/dscnn_kws.onnx
+    location_type: local_path
+    sha256: null
+    committed_to_repo: false
+  license: Apache-2.0
+input:
+  shape: [1, 49, 10, 1]
+  dtype: float32
+  layout_source: NHWC
+preprocess:
+  resize_mode: none
+  keep_aspect: false
+  color_order: NONE
+  mean: [0.0]
+  std: [1.0]
+  scale: 1.0
+output:
+  kind: logits
+  num_classes: 12
+  labels:
+    - "silence"
+    - "unknown"
+    - "yes"
+    - "no"
+    - "up"
+    - "down"
+    - "left"
+    - "right"
+    - "on"
+    - "off"
+    - "stop"
+    - "go"
+datasets:
+  calibration:
+    path: /var/lib/edgeforge/datasets/speech_commands
+    split: training
+    count: 200
+    seed: 101
+  evaluation:
+    path: /var/lib/edgeforge/datasets/speech_commands
+    split: validation
+    count: 400
+    seed: 101
+metrics:
+  - audio_top1
+quantization:
+  default_modes:
+    - fp32
+    - int8_full
+  io_type: int8
+export:
+  opset: 15
+  mcu_targets:
+    - cortex_m4_512k
+    - cortex_m7_1m

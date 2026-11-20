@@ -1,0 +1,83 @@
+{
+  "schema_version": "1.0.0",
+  "timestamp_utc": "2026-11-20T16:15:00Z",
+  "device": {
+    "hostname": "rpi5-bench-01",
+    "model": "Raspberry Pi 5 Model B Rev 1.0",
+    "cpu_arch": "aarch64",
+    "cpu_cores": 4,
+    "total_ram_mb": 8192
+  },
+  "os": {
+    "name": "Debian GNU/Linux 12 (bookworm)",
+    "kernel": "6.6.51+rpt-rpi-2712"
+  },
+  "runtime_versions": {
+    "edgeforge_edge": "0.1.0",
+    "tflite_runtime": "2.18.0"
+  },
+  "model": {
+    "model_id": "yolov8n",
+    "model_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+    "variant": "int8_full",
+    "file_size_bytes": 3350000
+  },
+  "config": {
+    "threads": 4,
+    "delegate": "XNNPACK",
+    "delegate_enabled": true,
+    "cpu_governor": "performance",
+    "warmup_runs": 10,
+    "measured_runs": 100,
+    "seed": 42
+  },
+  "latency_ms": {
+    "mean": 28.4,
+    "median": 26.9,
+    "p95": 35.1,
+    "p99": 37.8,
+    "min": 24.5,
+    "max": 39.2,
+    "std": 3.4
+  },
+  "preprocess_ms": 4.1,
+  "postprocess_ms": 2.3,
+  "fps": {
+    "inference_only": 35.21,
+    "end_to_end": 28.74
+  },
+  "memory_mb": {
+    "peak_rss_mb": 142.0,
+    "model_load_rss_delta_mb": 21.5
+  },
+  "thermals": {
+    "soc_temp_before_c": 71.0,
+    "soc_temp_after_c": 82.4
+  },
+  "throttle_flags": {
+    "raw_hex": "0x80008",
+    "under_voltage_now": false,
+    "freq_capped_now": false,
+    "throttled_now": false,
+    "soft_temp_limit_now": true,
+    "under_voltage_occurred": false,
+    "freq_capped_occurred": false,
+    "throttled_occurred": false,
+    "soft_temp_limit_occurred": true
+  },
+  "provenance": {
+    "git_commit_sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "git_dirty": false,
+    "input_hashes": [
+      {
+        "name": "yolov8n_int8_full.tflite",
+        "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+      }
+    ],
+    "wall_clock_duration_sec": 6.2
+  },
+  "validity": "INVALID",
+  "invalid_reasons": [
+    "SoC soft temperature limit throttling occurred (throttle_flags=0x80008)."
+  ]
+}

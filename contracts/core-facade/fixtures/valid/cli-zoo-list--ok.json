@@ -1,0 +1,24 @@
+{
+  "schema_version": "1.0.0",
+  "command": "zoo list",
+  "ok": true,
+  "data": {
+    "models": [
+      {
+        "id": "mobilenetv2",
+        "display_name": "MobileNetV2 (Image Classification)",
+        "task": "classification",
+        "framework": "pytorch",
+        "license": "BSD-3-Clause"
+      },
+      {
+        "id": "yolov8n",
+        "display_name": "Ultralytics YOLOv8n",
+        "task": "detection",
+        "framework": "pytorch",
+        "license": "AGPL-3.0"
+      }
+    ]
+  },
+  "error": null
+}

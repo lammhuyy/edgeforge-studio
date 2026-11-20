@@ -1,0 +1,67 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "dscnn",
+  "run_id": "run_20261120_010",
+  "variant": "int8_full",
+  "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "analysis_mode": "static_analysis_only",
+  "inputs": [
+    {
+      "name": "mfcc_input",
+      "shape": [1, 49, 10, 1],
+      "dtype": "int8",
+      "scale": [0.045],
+      "zero_point": [-2],
+      "per_channel": false
+    }
+  ],
+  "outputs": [
+    {
+      "name": "class_scores",
+      "shape": [1, 12],
+      "dtype": "int8",
+      "scale": [0.00390625],
+      "zero_point": [-128],
+      "per_channel": false
+    }
+  ],
+  "preprocess": {
+    "resize_mode": "none",
+    "keep_aspect": false,
+    "color_order": "NONE",
+    "mean": [0.0],
+    "std": [1.0],
+    "scale": 1.0
+  },
+  "labels": ["silence", "unknown", "yes", "no"],
+  "operators": [
+    {
+      "builtin_code": "CONV_2D",
+      "version": 3,
+      "custom_op_name": null,
+      "classification": "OPTIMIZED"
+    }
+  ],
+  "arena_estimates": {
+    "lower_bound_bytes": 18432,
+    "planned_estimate_bytes": 22528,
+    "label": "estimate",
+    "alignment_bytes": 16
+  },
+  "flash_estimate": {
+    "bytes": 68400,
+    "label": "estimate",
+    "folded_into_arena": false
+  },
+  "target_verdicts": [
+    {
+      "target_name": "cortex_m4_512k",
+      "verdict": "FITS",
+      "verdict_label": "FITS",
+      "margin_pct": 85.4,
+      "limiting_resource": "SRAM"
+    }
+  ],
+  "mcu_ready": true,
+  "mcu_ready_reasons": ["All ops supported"]
+}

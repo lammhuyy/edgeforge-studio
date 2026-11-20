@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0.0",
+  "command": "wrong-command",
+  "ok": true,
+  "data": {
+    "model_id": "mobilenetv2",
+    "run_id": "run_20261120_001",
+    "report_markdown_rel": "SUMMARY.md",
+    "evaluation": {},
+    "benchmark_reports": []
+  },
+  "error": null
+}

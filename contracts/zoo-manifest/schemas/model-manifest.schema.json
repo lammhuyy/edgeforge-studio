@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/zoo-manifest/model-manifest.schema.json",
+  "title": "Zoo Model Manifest",
+  "description": "YAML manifest defining curated model source, canonical NHWC input, single-source-of-truth preprocessing, datasets, and export targets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "display_name",
+    "task",
+    "source",
+    "input",
+    "preprocess",
+    "output",
+    "datasets",
+    "metrics",
+    "quantization",
+    "export"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "task": {
+      "type": "string",
+      "enum": ["classification", "detection", "audio_classification"]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["framework", "entrypoint", "weights", "license"],
+      "properties": {
+        "framework": {
+          "type": "string",
+          "enum": ["pytorch", "keras", "onnx"]
+        },
+        "entrypoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "weights": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["location", "location_type", "sha256", "committed_to_repo"],
+          "properties": {
+            "location": {
+              "type": "string",
+              "minLength": 1
+            },
+            "location_type": {
+              "type": "string",
+              "enum": ["local_path", "url"]
+            },
+            "sha256": {
+              "oneOf": [
+                { "type": "null" },
+                { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+              ]
+            },
+            "committed_to_repo": {
+              "type": "boolean",
+              "const": false
+            }
+          }
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shape", "dtype", "layout_source"],
+      "properties": {
+        "shape": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "dtype": {
+          "type": "string",
+          "enum": ["float32", "uint8", "int8"]
+        },
+        "layout_source": {
+          "type": "string",
+          "enum": ["NHWC", "NCHW", "NCW"]
+        }
+      }
+    },
+    "preprocess": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resize_mode",
+        "keep_aspect",
+        "color_order",
+        "mean",
+        "std",
+        "scale"
+      ],
+      "properties": {
+        "resize_mode": {
+          "type": "string",
+          "enum": ["bilinear", "letterbox", "nearest", "none"]
+        },
+        "keep_aspect": {
+          "type": "boolean"
+        },
+        "color_order": {
+          "type": "string",
+          "enum": ["RGB", "BGR", "GRAY", "NONE"]
+        },
+        "mean": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number" }
+        },
+        "std": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "number", "exclusiveMinimum": 0 }
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "num_classes", "labels"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["logits", "probabilities", "yolo_raw"]
+        },
+        "num_classes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "labels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "datasets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["calibration", "evaluation"],
+      "properties": {
+        "calibration": {
+          "$ref": "#/$defs/dataset_split"
+        },
+        "evaluation": {
+          "$ref": "#/$defs/dataset_split"
+        }
+      }
+    },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["top1", "top5", "mAP@50", "audio_top1"]
+      }
+    },
+    "quantization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_modes", "io_type"],
+      "properties": {
+        "default_modes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"]
+          }
+        },
+        "io_type": {
+          "type": "string",
+          "enum": ["int8", "uint8", "float32"]
+        }
+      }
+    },
+    "export": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["opset", "mcu_targets"],
+      "properties": {
+        "opset": {
+          "type": "integer",
+          "minimum": 11
+        },
+        "mcu_targets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "dataset_split": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "count", "seed"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "split": {
+          "type": "string",
+          "minLength": 1
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

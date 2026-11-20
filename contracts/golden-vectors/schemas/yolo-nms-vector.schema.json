@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/golden-vectors/yolo-nms-vector.schema.json",
+  "title": "Golden YOLO NMS Decoding Vector",
+  "description": "Deterministic raw YOLO output to post-NMS decoded boxes parity vector.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "vector_id",
+    "description",
+    "raw_output",
+    "params",
+    "expected_boxes",
+    "tolerance"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "vector_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "description": { "type": "string", "minLength": 1 },
+    "raw_output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shape", "layout", "data"],
+      "properties": {
+        "shape": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "integer", "minimum": 1 }
+        },
+        "layout": { "type": "string", "const": "cxcywh_scores" },
+        "data": {
+          "type": "array",
+          "minItems": 1
+        }
+      }
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "conf_threshold",
+        "iou_threshold",
+        "max_detections",
+        "input_width",
+        "input_height"
+      ],
+      "properties": {
+        "conf_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "iou_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "max_detections": { "type": "integer", "minimum": 1 },
+        "input_width": { "type": "integer", "minimum": 1 },
+        "input_height": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "expected_boxes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["xyxy", "class_id", "score"],
+        "properties": {
+          "xyxy": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": { "type": "number" }
+          },
+          "class_id": { "type": "integer", "minimum": 0 },
+          "score": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "tolerance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["coord_atol", "score_atol"],
+      "properties": {
+        "coord_atol": { "type": "number", "minimum": 0 },
+        "score_atol": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

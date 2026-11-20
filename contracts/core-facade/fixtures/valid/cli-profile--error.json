@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "command": "profile",
+  "ok": false,
+  "data": null,
+  "error": {
+    "schema_version": "1.0.0",
+    "stage": "profile",
+    "op_name_if_known": "RESIZE_NEAREST_NEIGHBOR",
+    "message": "Unsupported operator detected during TFLM static analysis.",
+    "log_excerpt": "op[14] RESIZE_NEAREST_NEIGHBOR -> UNSUPPORTED",
+    "remediation": "Inspect profile.json remediation hints."
+  }
+}

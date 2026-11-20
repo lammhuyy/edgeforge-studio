@@ -1,0 +1,69 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "mobilenetv2",
+  "run_id": "run_20261120_001",
+  "variant": "int8_full",
+  "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+  "analysis_mode": "static_analysis_only",
+  "estimate_disclaimer": "Static-analysis-only estimate: kernel scratch and interpreter overhead excluded.",
+  "tflm_ops_list_version": "tflm-2024.11",
+  "model_file_size_bytes": 3590000,
+  "parameter_count": 3504872,
+  "total_buffer_bytes": 3420160,
+  "operators": [
+    {
+      "index": 0,
+      "builtin_code": "CONV_2D",
+      "version": 3,
+      "custom_op_name": null,
+      "classification": "OPTIMIZED",
+      "remediation_hint": null,
+      "output_size_bytes": 401408,
+      "live_set_bytes": 551936,
+      "macs": 10838016
+    }
+  ],
+  "tensors": [
+    {
+      "index": 0,
+      "name": "input:0",
+      "shape": [1, 224, 224, 3],
+      "dtype": "int8",
+      "quantization": null,
+      "buffer_size_bytes": 150528
+    }
+  ],
+  "arena_estimates": {
+    "lower_bound": {
+      "label": "estimate",
+      "method": "max_live_activation_sum",
+      "bytes": 551936
+    },
+    "planned_estimate": {
+      "label": "estimate",
+      "method": "greedy_by_size",
+      "alignment_bytes": 16,
+      "bytes": 600000
+    },
+    "scratch_and_interpreter_captured": false
+  },
+  "flash_estimate": {
+    "label": "estimate",
+    "bytes": 3590000,
+    "folded_into_arena": true
+  },
+  "target_verdicts": [
+    {
+      "target_name": "cortex_m7",
+      "verdict": "FITS",
+      "verdict_label": "FITS",
+      "margin_pct": 25.0,
+      "margin_threshold_pct": 20.0,
+      "limiting_resource": "SRAM",
+      "flash_used_bytes": 3590000,
+      "flash_budget_bytes": 8388608,
+      "sram_used_bytes": 600000,
+      "sram_available_bytes": 1048576
+    }
+  ]
+}

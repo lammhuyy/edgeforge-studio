@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0.0",
+  "stage": "convert",
+  "op_name_if_known": null,
+  "message": "ONNX export failed for model input shape.",
+  "log_excerpt": "RuntimeError: shape mismatch"
+}

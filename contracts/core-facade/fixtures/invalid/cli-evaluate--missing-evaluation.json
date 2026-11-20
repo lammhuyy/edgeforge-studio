@@ -1,0 +1,9 @@
+{
+  "schema_version": "1.0.0",
+  "command": "evaluate",
+  "ok": true,
+  "data": {
+    "evaluation_path_rel": "artifacts/mobilenetv2/run_20261120_001/evaluate/evaluation.json"
+  },
+  "error": null
+}

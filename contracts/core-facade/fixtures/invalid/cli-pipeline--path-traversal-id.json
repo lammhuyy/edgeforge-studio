@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0.0",
+  "command": "pipeline",
+  "ok": true,
+  "data": {
+    "model_id": "../escape",
+    "run_id": "run_20261120_001",
+    "stages_completed": ["convert"],
+    "artifact_root_rel": "artifacts/mobilenetv2/run_20261120_001",
+    "evaluation_path_rel": "eval.json",
+    "profile_paths_rel": ["prof.json"],
+    "export_dirs_rel": []
+  },
+  "error": null
+}

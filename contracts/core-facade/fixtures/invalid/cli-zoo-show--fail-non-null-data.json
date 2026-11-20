@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "command": "zoo show",
+  "ok": false,
+  "data": { "manifest": {} },
+  "error": {
+    "schema_version": "1.0.0",
+    "stage": "zoo",
+    "op_name_if_known": null,
+    "message": "Unknown model id.",
+    "log_excerpt": "KeyError: bad_id",
+    "remediation": "Run `edgeforge zoo list` to see available model IDs."
+  }
+}

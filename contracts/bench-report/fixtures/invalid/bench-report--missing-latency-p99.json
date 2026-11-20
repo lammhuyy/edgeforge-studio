@@ -1,0 +1,80 @@
+{
+  "schema_version": "1.0.0",
+  "timestamp_utc": "2026-11-20T16:10:00Z",
+  "device": {
+    "hostname": "rpi5-bench-01",
+    "model": "Raspberry Pi 5 Model B Rev 1.0",
+    "cpu_arch": "aarch64",
+    "cpu_cores": 4,
+    "total_ram_mb": 8192
+  },
+  "os": {
+    "name": "Debian GNU/Linux 12 (bookworm)",
+    "kernel": "6.6.51+rpt-rpi-2712"
+  },
+  "runtime_versions": {
+    "edgeforge_edge": "0.1.0",
+    "tflite_runtime": "2.18.0"
+  },
+  "model": {
+    "model_id": "mobilenetv2",
+    "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+    "variant": "int8_full",
+    "file_size_bytes": 3590000
+  },
+  "config": {
+    "threads": 4,
+    "delegate": "XNNPACK",
+    "delegate_enabled": true,
+    "cpu_governor": "performance",
+    "warmup_runs": 10,
+    "measured_runs": 100,
+    "seed": 42
+  },
+  "latency_ms": {
+    "mean": 4.21,
+    "median": 4.18,
+    "p95": 4.42,
+    "min": 4.09,
+    "max": 4.81,
+    "std": 0.11
+  },
+  "preprocess_ms": 1.35,
+  "postprocess_ms": 0.18,
+  "fps": {
+    "inference_only": 237.53,
+    "end_to_end": 174.22
+  },
+  "memory_mb": {
+    "peak_rss_mb": 94.6,
+    "model_load_rss_delta_mb": 12.4
+  },
+  "thermals": {
+    "soc_temp_before_c": 46.2,
+    "soc_temp_after_c": 54.8
+  },
+  "throttle_flags": {
+    "raw_hex": "0x0",
+    "under_voltage_now": false,
+    "freq_capped_now": false,
+    "throttled_now": false,
+    "soft_temp_limit_now": false,
+    "under_voltage_occurred": false,
+    "freq_capped_occurred": false,
+    "throttled_occurred": false,
+    "soft_temp_limit_occurred": false
+  },
+  "provenance": {
+    "git_commit_sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "git_dirty": false,
+    "input_hashes": [
+      {
+        "name": "mobilenetv2_int8_full.tflite",
+        "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+      }
+    ],
+    "wall_clock_duration_sec": 3.92
+  },
+  "validity": "VALID",
+  "invalid_reasons": []
+}

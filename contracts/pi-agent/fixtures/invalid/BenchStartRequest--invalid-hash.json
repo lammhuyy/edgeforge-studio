@@ -1,0 +1,11 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "mobilenetv2",
+  "model_sha256": "not-a-valid-sha256",
+  "variant": "int8_full",
+  "threads": 4,
+  "delegate_enabled": true,
+  "warmup_runs": 10,
+  "measured_runs": 100,
+  "seed": 42
+}

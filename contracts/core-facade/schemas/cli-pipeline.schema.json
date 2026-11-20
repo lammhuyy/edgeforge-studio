@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/core-facade/cli-pipeline.schema.json",
+  "title": "CLI JSON Output: pipeline",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "command", "ok", "data", "error"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "command": { "type": "string", "const": "pipeline" },
+    "ok": { "type": "boolean" },
+    "data": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "model_id",
+            "run_id",
+            "stages_completed",
+            "artifact_root_rel",
+            "evaluation_path_rel",
+            "profile_paths_rel",
+            "export_dirs_rel"
+          ],
+          "properties": {
+            "model_id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
+            "run_id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
+            "stages_completed": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "artifact_root_rel": { "type": "string", "minLength": 1 },
+            "evaluation_path_rel": { "type": "string", "minLength": 1 },
+            "profile_paths_rel": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "export_dirs_rel": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      ]
+    },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "https://edgeforge.local/contracts/core-facade/structured-error.schema.json" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+      "then": { "properties": { "data": { "type": "object" }, "error": { "type": "null" } } },
+      "else": { "properties": { "data": { "type": "null" }, "error": { "type": "object" } } }
+    }
+  ]
+}

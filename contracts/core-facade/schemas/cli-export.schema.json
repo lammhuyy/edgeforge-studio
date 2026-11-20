@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/core-facade/cli-export.schema.json",
+  "title": "CLI JSON Output: export",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "command", "ok", "data", "error"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "command": { "type": "string", "const": "export" },
+    "ok": { "type": "boolean" },
+    "data": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "bundle_dir_rel",
+            "tflite_path_rel",
+            "header_path_rel",
+            "metadata_path_rel",
+            "metadata"
+          ],
+          "properties": {
+            "bundle_dir_rel": { "type": "string", "minLength": 1 },
+            "tflite_path_rel": { "type": "string", "minLength": 1 },
+            "header_path_rel": { "type": "string", "minLength": 1 },
+            "metadata_path_rel": { "type": "string", "minLength": 1 },
+            "metadata": {
+              "$ref": "https://edgeforge.local/contracts/model-metadata/model-metadata.schema.json"
+            }
+          }
+        }
+      ]
+    },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "https://edgeforge.local/contracts/core-facade/structured-error.schema.json" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+      "then": { "properties": { "data": { "type": "object" }, "error": { "type": "null" } } },
+      "else": { "properties": { "data": { "type": "null" }, "error": { "type": "object" } } }
+    }
+  ]
+}

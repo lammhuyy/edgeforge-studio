@@ -1,0 +1,351 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/run-record/profile.schema.json",
+  "title": "Static MCU Profile Report",
+  "description": "Static-analysis-only MCU operator compatibility, dual arena estimates, separate Flash estimate, and per-target verdicts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "model_id",
+    "run_id",
+    "variant",
+    "model_sha256",
+    "analysis_mode",
+    "estimate_disclaimer",
+    "tflm_ops_list_version",
+    "model_file_size_bytes",
+    "parameter_count",
+    "total_buffer_bytes",
+    "operators",
+    "tensors",
+    "arena_estimates",
+    "flash_estimate",
+    "target_verdicts"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "model_id": {
+      "$ref": "#/$defs/safe_id"
+    },
+    "run_id": {
+      "$ref": "#/$defs/safe_id"
+    },
+    "variant": {
+      "type": "string",
+      "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"]
+    },
+    "model_sha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "analysis_mode": {
+      "type": "string",
+      "const": "static_analysis_only"
+    },
+    "estimate_disclaimer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tflm_ops_list_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_file_size_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "parameter_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "total_buffer_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "operators": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/operator_entry"
+      }
+    },
+    "tensors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/tensor_entry"
+      }
+    },
+    "arena_estimates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "lower_bound",
+        "planned_estimate",
+        "scratch_and_interpreter_captured"
+      ],
+      "properties": {
+        "lower_bound": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "method", "bytes"],
+          "properties": {
+            "label": {
+              "type": "string",
+              "const": "estimate"
+            },
+            "method": {
+              "type": "string",
+              "const": "max_live_activation_sum"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "planned_estimate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["label", "method", "alignment_bytes", "bytes"],
+          "properties": {
+            "label": {
+              "type": "string",
+              "const": "estimate"
+            },
+            "method": {
+              "type": "string",
+              "const": "greedy_by_size"
+            },
+            "alignment_bytes": {
+              "type": "integer",
+              "const": 16
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "scratch_and_interpreter_captured": {
+          "type": "boolean",
+          "const": false
+        }
+      }
+    },
+    "flash_estimate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "bytes", "folded_into_arena"],
+      "properties": {
+        "label": {
+          "type": "string",
+          "const": "estimate"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "folded_into_arena": {
+          "type": "boolean",
+          "const": false
+        }
+      }
+    },
+    "target_verdicts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/target_verdict_entry"
+      }
+    }
+  },
+  "$defs": {
+    "safe_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "operator_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "builtin_code",
+        "version",
+        "custom_op_name",
+        "classification",
+        "remediation_hint",
+        "output_size_bytes",
+        "live_set_bytes",
+        "macs"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "builtin_code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "custom_op_name": {
+          "type": ["string", "null"]
+        },
+        "classification": {
+          "type": "string",
+          "enum": ["OPTIMIZED", "REFERENCE", "UNSUPPORTED", "UNKNOWN"]
+        },
+        "remediation_hint": {
+          "type": ["string", "null"]
+        },
+        "output_size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "live_set_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "macs": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "tensor_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "index",
+        "name",
+        "shape",
+        "dtype",
+        "quantization",
+        "buffer_size_bytes"
+      ],
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "shape": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "minimum": -1
+          }
+        },
+        "dtype": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quantization": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["scale", "zero_point", "per_channel"],
+              "properties": {
+                "scale": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "zero_point": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                "per_channel": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
+        },
+        "buffer_size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "target_verdict_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_name",
+        "verdict",
+        "verdict_label",
+        "margin_pct",
+        "margin_threshold_pct",
+        "limiting_resource",
+        "flash_used_bytes",
+        "flash_budget_bytes",
+        "sram_used_bytes",
+        "sram_available_bytes"
+      ],
+      "properties": {
+        "target_name": {
+          "$ref": "#/$defs/safe_id"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": ["FITS", "FITS_WITH_MARGIN", "DOES_NOT_FIT"]
+        },
+        "verdict_label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "margin_pct": {
+          "type": "number"
+        },
+        "margin_threshold_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "limiting_resource": {
+          "type": "string",
+          "enum": ["Flash", "SRAM"]
+        },
+        "flash_used_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "flash_budget_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sram_used_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sram_available_bytes": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

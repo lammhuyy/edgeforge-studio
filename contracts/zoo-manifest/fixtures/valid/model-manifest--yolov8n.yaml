@@ -1,0 +1,54 @@
+schema_version: "1.0.0"
+id: yolov8n
+display_name: Ultralytics YOLOv8n (Object Detection)
+task: detection
+source:
+  framework: pytorch
+  entrypoint: ultralytics.YOLO
+  weights:
+    location: /var/lib/edgeforge/weights/yolov8n.pt
+    location_type: local_path
+    sha256: null
+    committed_to_repo: false
+  license: AGPL-3.0
+input:
+  shape: [1, 320, 320, 3]
+  dtype: float32
+  layout_source: NCHW
+preprocess:
+  resize_mode: letterbox
+  keep_aspect: true
+  color_order: RGB
+  mean: [0.0, 0.0, 0.0]
+  std: [1.0, 1.0, 1.0]
+  scale: 0.00392156862745098
+output:
+  kind: yolo_raw
+  num_classes: 80
+  labels:
+    - person
+    - bicycle
+    - car
+datasets:
+  calibration:
+    path: /var/lib/edgeforge/datasets/coco128
+    split: calibration
+    count: 64
+    seed: 7
+  evaluation:
+    path: /var/lib/edgeforge/datasets/coco128
+    split: val
+    count: 64
+    seed: 7
+metrics:
+  - mAP@50
+quantization:
+  default_modes:
+    - fp32
+    - fp16
+    - int8_full
+  io_type: int8
+export:
+  opset: 17
+  mcu_targets:
+    - cortex_m7_1m

@@ -1,0 +1,28 @@
+[project]
+name = "edgeforge-studio-contracts"
+version = "1.0.0"
+description = "Versioned cross-component interface contracts and offline schema validators for EdgeForge Studio"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+contracts = [
+    "jsonschema[format-nongpl]>=4.23,<5",
+    "referencing>=0.35,<1",
+    "openapi-spec-validator>=0.7,<1",
+    "PyYAML>=6.0,<7",
+    "pytest>=8.0,<9",
+]
+
+[dependency-groups]
+contracts = [
+    "jsonschema[format-nongpl]>=4.23,<5",
+    "referencing>=0.35,<1",
+    "openapi-spec-validator>=0.7,<1",
+    "PyYAML>=6.0,<7",
+    "pytest>=8.0,<9",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["contracts/tools"]
+addopts = "-ra"

@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0.0",
+  "command": "doctor",
+  "ok": true,
+  "data": {
+    "healthy": true,
+    "python_version": "3.11.18",
+    "tools": {
+      "tensorflow": { "available": true, "version": "2.18.0" },
+      "onnx": { "available": true, "version": "1.17.0" },
+      "arm_none_eabi_gcc": { "available": true, "version": "13.2.1" }
+    },
+    "checks": [
+      {
+        "name": "c_header_compile",
+        "status": "ok",
+        "detail": "arm-none-eabi-gcc compiled header smoke check cleanly."
+      }
+    ]
+  },
+  "error": null
+}

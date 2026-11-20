@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0.0",
+  "hostname": "rpi5-bench-01",
+  "model": "Raspberry Pi 5 Model B Rev 1.0",
+  "os": "Debian GNU/Linux 12 (bookworm)",
+  "kernel": "6.6.51+rpt-rpi-2712",
+  "runtime_versions": {
+    "edgeforge_edge": "0.1.0",
+    "tflite_runtime": "2.18.0"
+  },
+  "busy": false,
+  "active_bench_id": null
+}

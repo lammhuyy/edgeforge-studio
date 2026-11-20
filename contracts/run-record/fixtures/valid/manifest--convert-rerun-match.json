@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "mobilenetv2",
+  "run_id": "run_20261120_002",
+  "stage": "convert",
+  "inputs": [
+    {
+      "name": "mobilenetv2_weights",
+      "path_rel": "cache/weights/mobilenetv2.pt",
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "size_bytes": 14189568
+    }
+  ],
+  "outputs": [
+    {
+      "name": "fp32_tflite",
+      "path_rel": "artifacts/mobilenetv2/run_20261120_002/convert/mobilenetv2_fp32.tflite",
+      "sha256": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+      "size_bytes": 13984016
+    }
+  ],
+  "tool_versions": {
+    "edgeforge_core": "0.1.0",
+    "onnx": "1.17.0",
+    "tensorflow": "2.18.0"
+  },
+  "parameters": {
+    "opset": 17,
+    "input_shape": [1, 224, 224, 3]
+  },
+  "seed": 42,
+  "git": {
+    "commit_sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "dirty": false
+  },
+  "timestamp_utc": "2026-11-20T15:05:00Z",
+  "duration_sec": 12.19,
+  "rerun_comparison": {
+    "reference_run_id": "run_20261120_001",
+    "output_hashes_matched": true,
+    "mismatched_files": []
+  }
+}

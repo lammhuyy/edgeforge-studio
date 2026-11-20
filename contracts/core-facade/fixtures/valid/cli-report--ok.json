@@ -1,0 +1,52 @@
+{
+  "schema_version": "1.0.0",
+  "command": "report",
+  "ok": true,
+  "data": {
+    "model_id": "mobilenetv2",
+    "run_id": "run_20261120_001",
+    "report_markdown_rel": "artifacts/mobilenetv2/run_20261120_001/report/SUMMARY.md",
+    "evaluation": {
+      "schema_version": "1.0.0",
+      "model_id": "mobilenetv2",
+      "run_id": "run_20261120_001",
+      "task": "classification",
+      "execution_device": "cpu",
+      "dataset_provenance": {
+        "name": "imagenette_val",
+        "split": "val",
+        "sample_count": 500,
+        "is_fallback_dataset": false,
+        "fallback_label": null
+      },
+      "conversion_loss": {
+        "source_framework": "pytorch",
+        "metric_name": "top1",
+        "source_fp32_value": 71.8,
+        "tflite_fp32_value": 71.6,
+        "absolute_drop_pp": 0.2,
+        "relative_drop_pct": 0.28
+      },
+      "variants": [
+        {
+          "variant": "int8_full",
+          "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "metrics": { "top1": 70.2 },
+          "primary_metric_name": "top1",
+          "quantization_loss": {
+            "baseline_variant": "fp32",
+            "absolute_drop_pp": 1.4,
+            "relative_drop_pct": 1.96
+          },
+          "file_size_bytes": 3590000,
+          "compression_ratio": 3.9,
+          "eval_wall_time_sec": 12.6,
+          "mcu_deployable": true,
+          "mcu_deployable_reason": "full-integer int8"
+        }
+      ]
+    },
+    "benchmark_reports": []
+  },
+  "error": null
+}

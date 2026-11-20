@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "yolov8n",
+  "run_id": "run_20261120_011",
+  "variant": "int8_full",
+  "model_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "analysis_mode": "static_analysis_only",
+  "inputs": [
+    {
+      "name": "images",
+      "shape": [1, 320, 320, 3],
+      "dtype": "int8",
+      "scale": [0.00392156862745098],
+      "zero_point": [-128],
+      "per_channel": false
+    }
+  ],
+  "outputs": [
+    {
+      "name": "output0",
+      "shape": [1, 84, 2100],
+      "dtype": "int8",
+      "scale": [0.125],
+      "zero_point": [-10],
+      "per_channel": false
+    }
+  ],
+  "preprocess": {
+    "resize_mode": "letterbox",
+    "keep_aspect": true,
+    "color_order": "RGB",
+    "mean": [0.0, 0.0, 0.0],
+    "std": [1.0, 1.0, 1.0],
+    "scale": 0.00392156862745098
+  },
+  "labels": ["person", "bicycle", "car"],
+  "operators": [
+    {
+      "builtin_code": "CONV_2D",
+      "version": 3,
+      "custom_op_name": null,
+      "classification": "OPTIMIZED"
+    },
+    {
+      "builtin_code": "RESIZE_NEAREST_NEIGHBOR",
+      "version": 3,
+      "custom_op_name": null,
+      "classification": "UNSUPPORTED"
+    }
+  ],
+  "arena_estimates": {
+    "lower_bound_bytes": 1228800,
+    "planned_estimate_bytes": 1392640,
+    "label": "estimate",
+    "alignment_bytes": 16
+  },
+  "flash_estimate": {
+    "bytes": 3350000,
+    "label": "estimate",
+    "folded_into_arena": false
+  },
+  "target_verdicts": [
+    {
+      "target_name": "cortex_m7_1m",
+      "verdict": "DOES_NOT_FIT",
+      "verdict_label": "DOES NOT FIT",
+      "margin_pct": -219.5,
+      "limiting_resource": "Flash"
+    }
+  ],
+  "operator_resolver_snippet": "tflite::MicroMutableOpResolver<2> resolver;\nresolver.AddConv2D();\n// UNSUPPORTED in TFLM baseline: RESIZE_NEAREST_NEIGHBOR",
+  "mcu_ready": false,
+  "mcu_ready_reasons": [
+    "Contains UNSUPPORTED TFLM operator: RESIZE_NEAREST_NEIGHBOR; bundle exported for inspection only."
+  ]
+}

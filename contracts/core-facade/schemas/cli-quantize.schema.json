@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/core-facade/cli-quantize.schema.json",
+  "title": "CLI JSON Output: quantize",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "command", "ok", "data", "error"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "command": { "type": "string", "const": "quantize" },
+    "ok": { "type": "boolean" },
+    "data": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["model_id", "run_id", "variants"],
+          "properties": {
+            "model_id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
+            "run_id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
+            "variants": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["variant", "tflite_path_rel", "model_sha256", "file_size_bytes"],
+                "properties": {
+                  "variant": { "type": "string", "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"] },
+                  "tflite_path_rel": { "type": "string", "minLength": 1 },
+                  "model_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                  "file_size_bytes": { "type": "integer", "minimum": 1 }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "https://edgeforge.local/contracts/core-facade/structured-error.schema.json" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+      "then": { "properties": { "data": { "type": "object" }, "error": { "type": "null" } } },
+      "else": { "properties": { "data": { "type": "null" }, "error": { "type": "object" } } }
+    }
+  ]
+}

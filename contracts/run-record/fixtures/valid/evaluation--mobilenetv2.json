@@ -1,0 +1,88 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "mobilenetv2",
+  "run_id": "run_20261120_001",
+  "task": "classification",
+  "execution_device": "cpu",
+  "dataset_provenance": {
+    "name": "imagenette_val",
+    "split": "val",
+    "sample_count": 500,
+    "is_fallback_dataset": false,
+    "fallback_label": null
+  },
+  "conversion_loss": {
+    "source_framework": "pytorch",
+    "metric_name": "top1",
+    "source_fp32_value": 71.8,
+    "tflite_fp32_value": 71.6,
+    "absolute_drop_pp": 0.2,
+    "relative_drop_pct": 0.28
+  },
+  "variants": [
+    {
+      "variant": "fp32",
+      "model_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "metrics": { "top1": 71.6, "top5": 90.2 },
+      "primary_metric_name": "top1",
+      "quantization_loss": {
+        "baseline_variant": "fp32",
+        "absolute_drop_pp": 0.0,
+        "relative_drop_pct": 0.0
+      },
+      "file_size_bytes": 13984016,
+      "compression_ratio": 1.0,
+      "eval_wall_time_sec": 18.4,
+      "mcu_deployable": false,
+      "mcu_deployable_reason": "contains float ops"
+    },
+    {
+      "variant": "fp16",
+      "model_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "metrics": { "top1": 71.4, "top5": 90.1 },
+      "primary_metric_name": "top1",
+      "quantization_loss": {
+        "baseline_variant": "fp32",
+        "absolute_drop_pp": 0.2,
+        "relative_drop_pct": 0.28
+      },
+      "file_size_bytes": 7012000,
+      "compression_ratio": 1.99,
+      "eval_wall_time_sec": 17.9,
+      "mcu_deployable": false,
+      "mcu_deployable_reason": "contains float ops"
+    },
+    {
+      "variant": "int8_dynamic",
+      "model_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "metrics": { "top1": 70.8, "top5": 89.6 },
+      "primary_metric_name": "top1",
+      "quantization_loss": {
+        "baseline_variant": "fp32",
+        "absolute_drop_pp": 0.8,
+        "relative_drop_pct": 1.12
+      },
+      "file_size_bytes": 3620000,
+      "compression_ratio": 3.86,
+      "eval_wall_time_sec": 14.2,
+      "mcu_deployable": false,
+      "mcu_deployable_reason": "hybrid float activations unsupported on int8-only MCU targets"
+    },
+    {
+      "variant": "int8_full",
+      "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "metrics": { "top1": 70.2, "top5": 89.1 },
+      "primary_metric_name": "top1",
+      "quantization_loss": {
+        "baseline_variant": "fp32",
+        "absolute_drop_pp": 1.4,
+        "relative_drop_pct": 1.96
+      },
+      "file_size_bytes": 3590000,
+      "compression_ratio": 3.9,
+      "eval_wall_time_sec": 12.6,
+      "mcu_deployable": true,
+      "mcu_deployable_reason": "full-integer int8 weights and activations compatible with TFLM"
+    }
+  ]
+}

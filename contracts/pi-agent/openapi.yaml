@@ -1,0 +1,394 @@
+openapi: "3.1.0"
+jsonSchemaDialect: "https://json-schema.org/draft/2020-12/schema"
+info:
+  title: EdgeForge Studio Pi Agent API
+  version: "1.0.0"
+  description: >
+    Optional LAN-only Raspberry Pi 5 HTTP agent for uploading .tflite models,
+    running single-slot exclusive benchmarks (returning bench-report JSON), and
+    controlling live edge demos. Manual CLI benchmarking + bench-report JSON copy
+    remains a first-class fallback.
+servers:
+  - url: http://127.0.0.1:8787
+    description: LAN-only Raspberry Pi 5 agent endpoint
+security:
+  - bearerAuth: []
+paths:
+  /info:
+    get:
+      operationId: getAgentInfo
+      summary: Query Raspberry Pi 5 device info, runtime versions, and benchmark slot status
+      responses:
+        "200":
+          description: Agent info and current busy status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PiInfoResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+  /models:
+    post:
+      operationId: uploadModel
+      summary: Upload a .tflite model with SHA-256 digest verification (256 MB default ceiling)
+      parameters:
+        - name: X-Model-Id
+          in: header
+          required: true
+          schema:
+            $ref: "#/components/schemas/SafeId"
+        - name: X-Model-SHA256
+          in: header
+          required: true
+          schema:
+            $ref: "#/components/schemas/Sha256"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "201":
+          description: Model stored and SHA-256 verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModelUploadResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "413":
+          description: Model file exceeds 256 MB ceiling
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentError"
+        "415":
+          description: Invalid file type; expected TFLite flatbuffer binary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentError"
+        "422":
+          description: SHA-256 mismatch or invalid headers
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentError"
+
+  /bench:
+    post:
+      operationId: startBenchmark
+      summary: Start an exclusive benchmark run (concurrent requests rejected with 409)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BenchStartRequest"
+      responses:
+        "202":
+          description: Benchmark session started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BenchStatusResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          description: Referenced model SHA-256 not uploaded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentError"
+        "409":
+          description: Another benchmark is already running; concurrent benchmarks are rejected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BenchConflictError"
+
+  /bench/{id}:
+    get:
+      operationId: getBenchmarkStatus
+      summary: Poll benchmark session status and retrieve bench-report upon completion
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/SafeId"
+      responses:
+        "200":
+          description: Benchmark status and optional completed bench-report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BenchStatusResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "404":
+          description: Benchmark session not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentError"
+
+  /demo/start:
+    post:
+      operationId: startDemo
+      summary: Start a live inference demo on the Raspberry Pi 5
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DemoStartRequest"
+      responses:
+        "200":
+          description: Demo active
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoStateResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+        "409":
+          description: Demo or benchmark slot already active
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BenchConflictError"
+
+  /demo/stop:
+    post:
+      operationId: stopDemo
+      summary: Stop the currently active edge demo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DemoStopRequest"
+      responses:
+        "200":
+          description: Demo stopped
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DemoStateResponse"
+        "401":
+          $ref: "#/components/responses/UnauthorizedError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Bearer token supplied via environment variable (LAN-only deployment).
+
+  responses:
+    UnauthorizedError:
+      description: Missing or invalid bearer token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/AgentError"
+
+  schemas:
+    SchemaVersion:
+      type: string
+      pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    SafeId:
+      type: string
+      pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    Sha256:
+      type: string
+      pattern: "^[a-f0-9]{64}$"
+    Variant:
+      type: string
+      enum: ["fp32", "fp16", "int8_dynamic", "int8_full"]
+
+    AgentError:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "code", "message"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        code:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+
+    BenchConflictError:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "code", "message", "active_bench_id"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        code:
+          type: string
+          const: "BENCHMARK_IN_PROGRESS"
+        message:
+          type: string
+          minLength: 1
+        active_bench_id:
+          $ref: "#/components/schemas/SafeId"
+
+    PiInfoResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - hostname
+        - model
+        - os
+        - kernel
+        - runtime_versions
+        - busy
+        - active_bench_id
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        hostname:
+          type: string
+          minLength: 1
+        model:
+          type: string
+          minLength: 1
+        os:
+          type: string
+          minLength: 1
+        kernel:
+          type: string
+          minLength: 1
+        runtime_versions:
+          type: object
+          minProperties: 1
+          additionalProperties:
+            type: string
+            minLength: 1
+        busy:
+          type: boolean
+        active_bench_id:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/SafeId"
+
+    ModelUploadResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "model_id", "model_sha256", "size_bytes"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        model_id:
+          $ref: "#/components/schemas/SafeId"
+        model_sha256:
+          $ref: "#/components/schemas/Sha256"
+        size_bytes:
+          type: integer
+          minimum: 1
+
+    BenchStartRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - schema_version
+        - model_id
+        - model_sha256
+        - variant
+        - threads
+        - delegate_enabled
+        - warmup_runs
+        - measured_runs
+        - seed
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        model_id:
+          $ref: "#/components/schemas/SafeId"
+        model_sha256:
+          $ref: "#/components/schemas/Sha256"
+        variant:
+          $ref: "#/components/schemas/Variant"
+        threads:
+          type: integer
+          minimum: 1
+        delegate_enabled:
+          type: boolean
+        warmup_runs:
+          type: integer
+          minimum: 0
+        measured_runs:
+          type: integer
+          minimum: 1
+        seed:
+          type: integer
+          minimum: 0
+
+    BenchStatusResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "bench_id", "status", "report", "error"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        bench_id:
+          $ref: "#/components/schemas/SafeId"
+        status:
+          type: string
+          enum: ["running", "completed", "failed"]
+        report:
+          oneOf:
+            - type: "null"
+            - $ref: "../bench-report/schemas/bench-report.schema.json"
+        error:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/AgentError"
+
+    DemoStartRequest:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "model_id", "model_sha256", "variant", "source_mode"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        model_id:
+          $ref: "#/components/schemas/SafeId"
+        model_sha256:
+          $ref: "#/components/schemas/Sha256"
+        variant:
+          $ref: "#/components/schemas/Variant"
+        source_mode:
+          type: string
+          enum: ["camera", "sample_clip"]
+
+    DemoStopRequest:
+      type: object
+      additionalProperties: false
+      required: ["schema_version"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+
+    DemoStateResponse:
+      type: object
+      additionalProperties: false
+      required: ["schema_version", "running", "model_id"]
+      properties:
+        schema_version:
+          $ref: "#/components/schemas/SchemaVersion"
+        running:
+          type: boolean
+        model_id:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/SafeId"

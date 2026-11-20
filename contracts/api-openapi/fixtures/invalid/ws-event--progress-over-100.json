@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0.0",
+  "ts": "2026-11-20T15:01:02Z",
+  "level": "info",
+  "stage": "quantize",
+  "message": "Invalid progress exceeding 100.",
+  "progress": 125.0
+}

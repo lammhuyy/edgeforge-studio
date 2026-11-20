@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0.0",
+  "command": "convert",
+  "ok": false,
+  "data": null,
+  "error": {
+    "schema_version": "1.0.0",
+    "stage": "convert",
+    "op_name_if_known": "GatherElements",
+    "message": "Conversion failed",
+    "log_excerpt": "Unsupported ONNX op"
+  }
+}

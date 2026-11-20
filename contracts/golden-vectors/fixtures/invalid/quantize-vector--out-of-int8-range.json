@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0.0",
+  "vector_id": "bad_int8_overflow",
+  "description": "Invalid fixture with expected_int8 value exceeding signed int8 range.",
+  "scale": 0.05,
+  "zero_point": 0,
+  "input_float": [10.0],
+  "expected_int8": [200],
+  "rounding_mode": "round_half_to_even"
+}

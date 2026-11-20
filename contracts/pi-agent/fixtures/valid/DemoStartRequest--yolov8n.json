@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0.0",
+  "model_id": "yolov8n",
+  "model_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+  "variant": "int8_full",
+  "source_mode": "sample_clip"
+}

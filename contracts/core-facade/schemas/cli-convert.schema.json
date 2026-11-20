@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/core-facade/cli-convert.schema.json",
+  "title": "CLI JSON Output: convert",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "command", "ok", "data", "error"],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "command": { "type": "string", "const": "convert" },
+    "ok": { "type": "boolean" },
+    "data": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "model_id",
+            "run_id",
+            "onnx_path_rel",
+            "tflite_fp32_path_rel",
+            "model_sha256",
+            "manifest"
+          ],
+          "properties": {
+            "model_id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
+            "run_id": { "type": "string", "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$" },
+            "onnx_path_rel": { "type": "string", "minLength": 1 },
+            "tflite_fp32_path_rel": { "type": "string", "minLength": 1 },
+            "model_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "manifest": {
+              "$ref": "https://edgeforge.local/contracts/run-record/manifest.schema.json"
+            }
+          }
+        }
+      ]
+    },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "https://edgeforge.local/contracts/core-facade/structured-error.schema.json" }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+      "then": { "properties": { "data": { "type": "object" }, "error": { "type": "null" } } },
+      "else": { "properties": { "data": { "type": "null" }, "error": { "type": "object" } } }
+    }
+  ]
+}

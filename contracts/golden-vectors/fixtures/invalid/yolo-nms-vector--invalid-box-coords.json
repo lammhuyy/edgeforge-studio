@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0.0",
+  "vector_id": "bad_inverted_box",
+  "description": "Invalid fixture where expected box has x2 < x1.",
+  "raw_output": {
+    "shape": [1, 5, 1],
+    "layout": "cxcywh_scores",
+    "data": [[[50.0], [50.0], [10.0], [10.0], [0.9]]]
+  },
+  "params": {
+    "conf_threshold": 0.25,
+    "iou_threshold": 0.45,
+    "max_detections": 10,
+    "input_width": 320,
+    "input_height": 320
+  },
+  "expected_boxes": [
+    {
+      "xyxy": [120.0, 40.0, 80.0, 60.0],
+      "class_id": 0,
+      "score": 0.9
+    }
+  ],
+  "tolerance": {
+    "coord_atol": 0.01,
+    "score_atol": 0.0001
+  }
+}

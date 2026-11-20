@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0.0",
+  "stage": "profile",
+  "op_name_if_known": "RESIZE_NEAREST_NEIGHBOR",
+  "message": "Operator RESIZE_NEAREST_NEIGHBOR v3 is not supported in TFLite Micro target ops list tflm-2024.11.",
+  "log_excerpt": "profile.py: op[14] builtin=RESIZE_NEAREST_NEIGHBOR version=3 -> UNSUPPORTED",
+  "remediation": "Export without unsupported resize ops or mark target mcu_ready=false and run on Raspberry Pi 5 edge target."
+}

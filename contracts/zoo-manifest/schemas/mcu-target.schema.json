@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/zoo-manifest/mcu-target.schema.json",
+  "title": "MCU Target Profile",
+  "description": "Static MCU target resource budget and ISA capability profile (no physical MCU board required).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "name",
+    "core",
+    "total_flash_bytes",
+    "total_sram_bytes",
+    "reserved_sram_pct",
+    "cmsis_nn_available",
+    "dsp_available"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "core": {
+      "type": "string",
+      "enum": ["M4", "M7", "M33"]
+    },
+    "total_flash_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "total_sram_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "reserved_sram_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 90
+    },
+    "cmsis_nn_available": {
+      "type": "boolean"
+    },
+    "dsp_available": {
+      "type": "boolean"
+    }
+  }
+}

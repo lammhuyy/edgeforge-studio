@@ -248,3 +248,11 @@ Task T040: contracts/pi-agent/openapi.yaml
 - Every task follows `- [ ] TXXX [P?] [Story?] Description with file path`.
 - All constrained entity fields defined in `specs/001-contracts-baseline/data-model.md` are explicitly cited by `Entity.field` in their implementing schema tasks (`T012`–`T014`, `T017`–`T018`, `T021`, `T024`, `T027`–`T029`, `T032`–`T033`, `T036`–`T037`, `T040`).
 - Zero component implementation files (`packages/core`, `packages/api`, `packages/web`, `packages/edge`) are created or modified by any task.
+
+
+---
+
+## Phase 8: Convergence
+
+- [X] T045 Fail validation with a clear diagnostic in `contracts/tools/validate_contracts.py` (`check_fixture_coverage` / `validate_all`) and `contracts/tools/test_contracts.py` when a contract directory contains zero machine-readable schemas (no `schemas/*.schema.json` and no `openapi.yaml`), and add a unit self-test covering schema-less contract rejection in `contracts/tools/test_validator_self.py` per FR-002, FR-005 & spec.md Edge Cases (partial)
+- [X] T046 Enforce in `contracts/tools/validate_contracts.py` (`validate_json_schema_file` and `validate_fixture` / `validate_all`) and `contracts/tools/test_contracts.py` that every `schemas/*.schema.json` file declares exact `$id` (`https://edgeforge.local/contracts/<name>/<filename>`) and requires a top-level SemVer `schema_version` property, and that valid fixtures declare a `schema_version` compatible with their contract's `CONTRACT.md` `Schema Version` (same major version and not exceeding the declared minor/patch), with unit self-tests in `contracts/tools/test_validator_self.py` per FR-004, FR-005 & contracts/validation-runner.md (partial)

@@ -115,7 +115,7 @@ def test_self_catches_overlapping_zoo_datasets(tmp_path: Path) -> None:
                 "type": "object",
                 "required": ["schema_version", "datasets"],
                 "properties": {
-                    "schema_version": {"type": "string"},
+                    "schema_version": {"type": "string", "pattern": r"^[0-9]+\.[0-9]+\.[0-9]+$"},
                     "datasets": {"type": "object"},
                 },
             }
@@ -150,3 +150,64 @@ def test_self_catches_overlapping_zoo_datasets(tmp_path: Path) -> None:
     assert not errors
     overlap_diag = invalid_diags[cdir / "fixtures" / "invalid" / "model-manifest--overlap.json"][0]
     assert "disjoint" in overlap_diag
+
+
+
+def test_self_rejects_schema_less_contract(tmp_path: Path) -> None:
+    root = _write_minimal_contract(tmp_path)
+    (root / "sample" / "schemas" / "thing.schema.json").unlink()
+    errors, _ = validate_all(root, check_inventory=False)
+    assert any("contains no machine-readable schemas" in e for e in errors)
+
+
+def test_self_rejects_schema_mismatched_id(tmp_path: Path) -> None:
+    root = _write_minimal_contract(tmp_path)
+    schema_path = root / "sample" / "schemas" / "thing.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    schema["$id"] = "https://edgeforge.local/contracts/sample/other-name.schema.json"
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    errors, _ = validate_all(root, check_inventory=False)
+    assert any("$id must equal" in e for e in errors)
+
+
+def test_self_rejects_schema_missing_semver_schema_version(tmp_path: Path) -> None:
+    root = _write_minimal_contract(tmp_path)
+    schema_path = root / "sample" / "schemas" / "thing.schema.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    schema["required"] = ["count"]
+    schema["properties"]["schema_version"] = {"type": "string"}
+    schema_path.write_text(json.dumps(schema), encoding="utf-8")
+    errors, _ = validate_all(root, check_inventory=False)
+    assert any("must require top-level 'schema_version'" in e for e in errors)
+    assert any("must declare a SemVer 'pattern'" in e for e in errors)
+
+
+def test_self_rejects_fixture_incompatible_schema_version(tmp_path: Path) -> None:
+    root = _write_minimal_contract(tmp_path)
+    valid_path = root / "sample" / "fixtures" / "valid" / "thing--ok.json"
+
+    valid_path.write_text(
+        json.dumps({"schema_version": "2.0.0", "count": 3}),
+        encoding="utf-8",
+    )
+    major_errors, _ = validate_all(root, check_inventory=False)
+    assert any("incompatible with CONTRACT.md Schema Version" in e for e in major_errors)
+
+    valid_path.write_text(
+        json.dumps({"schema_version": "1.2.0", "count": 3}),
+        encoding="utf-8",
+    )
+    minor_errors, _ = validate_all(root, check_inventory=False)
+    assert any("incompatible with CONTRACT.md Schema Version" in e for e in minor_errors)
+
+    md_path = root / "sample" / "CONTRACT.md"
+    md_path.write_text(
+        md_path.read_text(encoding="utf-8").replace("`1.0.0`", "`1.1.0`"),
+        encoding="utf-8",
+    )
+    valid_path.write_text(
+        json.dumps({"schema_version": "1.0.0", "count": 3}),
+        encoding="utf-8",
+    )
+    compat_errors, _ = validate_all(root, check_inventory=False)
+    assert not compat_errors

@@ -241,8 +241,13 @@ def build_registry(contracts_root: Path) -> Registry[Any]:
     return Registry().with_resources(resources).crawl()
 
 
+def _parse_semver(version: str) -> tuple[int, int, int]:
+    major, minor, patch = version.split(".")
+    return int(major), int(minor), int(patch)
+
+
 def validate_json_schema_file(contract_name: str, schema_path: Path) -> list[str]:
-    """Validate Draft 2020-12 metadata and meta-schema conformance for a schema file."""
+    """Validate Draft 2020-12 metadata, exact $id, SemVer schema_version, and meta-schema conformance."""
     errors: list[str] = []
     try:
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
@@ -257,12 +262,48 @@ def validate_json_schema_file(contract_name: str, schema_path: Path) -> list[str
             f"[{contract_name}/{schema_path.name}] $schema must be {DRAFT202012_META_URL!r}, got {schema.get('$schema')!r}"
         )
 
-    expected_prefix = f"https://edgeforge.local/contracts/{contract_name}/"
+    expected_id = f"https://edgeforge.local/contracts/{contract_name}/{schema_path.name}"
     schema_id = schema.get("$id")
-    if not isinstance(schema_id, str) or not schema_id.startswith(expected_prefix):
+    if schema_id != expected_id:
         errors.append(
-            f"[{contract_name}/{schema_path.name}] $id must start with {expected_prefix!r}, got {schema_id!r}"
+            f"[{contract_name}/{schema_path.name}] $id must equal {expected_id!r}, got {schema_id!r}"
         )
+
+    required = schema.get("required")
+    if not isinstance(required, list) or "schema_version" not in required:
+        errors.append(
+            f"[{contract_name}/{schema_path.name}] Schema must require top-level 'schema_version'"
+        )
+
+    properties = schema.get("properties")
+    sv = properties.get("schema_version") if isinstance(properties, dict) else None
+    if not isinstance(sv, dict) or sv.get("type") != "string":
+        errors.append(
+            f"[{contract_name}/{schema_path.name}] Top-level property 'schema_version' must be of type 'string'"
+        )
+    else:
+        pattern = sv.get("pattern")
+        if not isinstance(pattern, str) or not pattern:
+            errors.append(
+                f"[{contract_name}/{schema_path.name}] Top-level property 'schema_version' must declare a SemVer 'pattern'"
+            )
+        else:
+            try:
+                compiled = re.compile(pattern)
+            except re.error as exc:
+                errors.append(
+                    f"[{contract_name}/{schema_path.name}] Invalid 'schema_version' regex pattern {pattern!r}: {exc}"
+                )
+            else:
+                if (
+                    compiled.search("1.0.0") is None
+                    or compiled.search("1.0") is not None
+                    or compiled.search("not-semver") is not None
+                    or compiled.search("v1.0.0") is not None
+                ):
+                    errors.append(
+                        f"[{contract_name}/{schema_path.name}] Top-level 'schema_version' pattern {pattern!r} must enforce SemVer MAJOR.MINOR.PATCH"
+                    )
 
     try:
         Draft202012Validator.check_schema(schema)
@@ -449,8 +490,10 @@ def validate_fixture(
     contract_dir: Path,
     case: FixtureCase,
     registry: Registry[Any],
+    *,
+    contract_version: str | None = None,
 ) -> list[str]:
-    """Validate a single fixture against its resolved schema and semantic invariants."""
+    """Validate a single fixture against its resolved schema, invariants, and contract version."""
     rel = f"{case.contract_name}/fixtures/{case.kind}/{case.path.name}"
     target_schema, resolve_error = resolve_target_schema(contract_dir, case.target)
     if resolve_error or target_schema is None:
@@ -475,29 +518,52 @@ def validate_fixture(
         for sem_err in check_semantic_invariants(case.contract_name, case.target, payload):
             messages.append(f"[{rel}] {sem_err}")
 
+    if not messages and contract_version and isinstance(payload, dict):
+        raw_sv = payload.get("schema_version")
+        if (
+            isinstance(raw_sv, str)
+            and SEMVER_RE.match(raw_sv)
+            and SEMVER_RE.match(contract_version)
+        ):
+            fixture_ver = _parse_semver(raw_sv)
+            contract_ver = _parse_semver(contract_version)
+            if fixture_ver[0] != contract_ver[0] or fixture_ver > contract_ver:
+                messages.append(
+                    f"[{rel}] $.schema_version: {raw_sv!r} is incompatible with CONTRACT.md Schema Version "
+                    f"{contract_version!r} (must match major version {contract_ver[0]} and not exceed {contract_version})"
+                )
+
     return messages
 
 
 def check_fixture_coverage(contract_dir: Path, fixtures: list[FixtureCase]) -> list[str]:
-    """Verify every schema in schemas/ and every OpenAPI spec has >=1 valid and >=1 invalid fixture."""
+    """Verify every contract has schemas and every schema/OpenAPI spec has >=1 valid and >=1 invalid fixture."""
     errors: list[str] = []
     valid_targets = {f.target for f in fixtures if f.kind == "valid"}
     invalid_targets = {f.target for f in fixtures if f.kind == "invalid"}
 
     schemas_dir = contract_dir / "schemas"
-    if schemas_dir.is_dir():
-        for schema_path in sorted(schemas_dir.glob("*.schema.json")):
-            target = schema_path.name.removesuffix(".schema.json")
-            if target not in valid_targets:
-                errors.append(
-                    f"[{contract_dir.name}] Schema {schema_path.name} has no valid fixture in fixtures/valid/"
-                )
-            if target not in invalid_targets:
-                errors.append(
-                    f"[{contract_dir.name}] Schema {schema_path.name} has no invalid fixture in fixtures/invalid/"
-                )
-
+    schema_files = sorted(schemas_dir.glob("*.schema.json")) if schemas_dir.is_dir() else []
     openapi_path = contract_dir / "openapi.yaml"
+
+    if not schema_files and not openapi_path.is_file():
+        errors.append(
+            f"[{contract_dir.name}] Contract directory contains no machine-readable schemas "
+            "(expected schemas/*.schema.json or openapi.yaml)"
+        )
+        return errors
+
+    for schema_path in schema_files:
+        target = schema_path.name.removesuffix(".schema.json")
+        if target not in valid_targets:
+            errors.append(
+                f"[{contract_dir.name}] Schema {schema_path.name} has no valid fixture in fixtures/valid/"
+            )
+        if target not in invalid_targets:
+            errors.append(
+                f"[{contract_dir.name}] Schema {schema_path.name} has no invalid fixture in fixtures/invalid/"
+            )
+
     if openapi_path.is_file():
         spec = yaml.safe_load(openapi_path.read_text(encoding="utf-8"))
         comp_schemas = set((spec.get("components") or {}).get("schemas") or {})
@@ -557,7 +623,12 @@ def validate_all(
 
         for case in fixtures:
             try:
-                case_errors = validate_fixture(contract_dir, case, registry)
+                case_errors = validate_fixture(
+                    contract_dir,
+                    case,
+                    registry,
+                    contract_version=meta.schema_version if meta else None,
+                )
             except FixtureSetupError as exc:
                 fatal_errors.append(str(exc))
                 continue

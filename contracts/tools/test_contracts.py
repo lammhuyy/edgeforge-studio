@@ -117,13 +117,26 @@ def test_every_schema_has_valid_and_invalid_fixtures(contract_name: str) -> None
     assert not cov_errors, "\n".join(cov_errors)
 
 
+def _contract_version(contract_dir: Path) -> str | None:
+    meta, _ = parse_and_validate_contract_md(
+        contract_dir,
+        expected_owner=EXPECTED_CONTRACTS.get(contract_dir.name),
+    )
+    return meta.schema_version if meta else None
+
+
 @pytest.mark.parametrize(
     ("contract_dir", "case"),
     _fixture_params("valid"),
     ids=[f"{c.contract_name}/{c.path.name}" for _, c in _fixture_params("valid")],
 )
 def test_valid_fixtures_pass(contract_dir: Path, case, registry) -> None:
-    errors = validate_fixture(contract_dir, case, registry)
+    errors = validate_fixture(
+        contract_dir,
+        case,
+        registry,
+        contract_version=_contract_version(contract_dir),
+    )
     assert not errors, "\n".join(errors)
 
 
@@ -133,7 +146,12 @@ def test_valid_fixtures_pass(contract_dir: Path, case, registry) -> None:
     ids=[f"{c.contract_name}/{c.path.name}" for _, c in _fixture_params("invalid")],
 )
 def test_invalid_fixtures_fail_with_clear_message(contract_dir: Path, case, registry) -> None:
-    errors = validate_fixture(contract_dir, case, registry)
+    errors = validate_fixture(
+        contract_dir,
+        case,
+        registry,
+        contract_version=_contract_version(contract_dir),
+    )
     assert errors, (
         f"Invalid fixture unexpectedly passed validation: {case.contract_name}/fixtures/invalid/{case.path.name}"
     )

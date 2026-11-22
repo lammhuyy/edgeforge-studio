@@ -12,9 +12,12 @@ from typing import Annotated, Any
 import typer
 
 from edgeforge_core.errors import EdgeForgeConvertError
+from edgeforge_core.eval_metrics import format_evaluation_summary
 from edgeforge_core.facade import doctor as facade_doctor
 from edgeforge_core.facade import list_models as facade_list_models
+from edgeforge_core.provenance import EvaluationReport
 from edgeforge_core.stages.convert import run_convert_stage
+from edgeforge_core.stages.evaluate import run_evaluate_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 
 app = typer.Typer(name="edgeforge", help="EdgeForge Core standalone CLI")
@@ -182,6 +185,72 @@ def quantize_cmd(
         artifacts_root=artifacts_dir,
     )
     code = _render_quantize_result(env.model_dump(mode="json"), json_mode=json_mode)
+    raise typer.Exit(code=code)
+
+
+def _render_evaluate_result(envelope: dict[str, Any], *, json_mode: bool) -> int:
+    if json_mode:
+        sys.stdout.write(json.dumps(envelope) + "\n")
+        return 0 if envelope.get("ok") else 1
+
+    if envelope.get("ok"):
+        data = envelope["data"]
+        report = EvaluationReport.model_validate(data["evaluation"])
+        sys.stdout.write(format_evaluation_summary(report))
+        sys.stdout.write(f"\nSaved evaluation JSON: {data['evaluation_path_rel']}\n")
+        if data.get("summary_path_rel"):
+            sys.stdout.write(f"Saved summary report:  {data['summary_path_rel']}\n")
+        return 0
+
+    err = envelope["error"]
+    sys.stderr.write(
+        f"ERROR [{err['stage']}] {err['message']}\n"
+        f"  Op: {err['op_name_if_known']}\n"
+        f"  Remediation: {err['remediation']}\n"
+    )
+    if err.get("log_excerpt"):
+        sys.stderr.write(f"  Log Excerpt:\n{err['log_excerpt']}\n")
+    return 1
+
+
+@app.command("evaluate")
+def evaluate_cmd(
+    model_id: Annotated[str, typer.Argument(help="Zoo model identifier")],
+    run_id: Annotated[
+        str | None,
+        typer.Option("--run", "--run-id", help="Target run identifier"),
+    ] = None,
+    workers: Annotated[
+        int | None,
+        typer.Option("--workers", help="CPU worker process count for TFLite evaluation"),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Recompute evaluation ignoring cache")
+    ] = False,
+    json_mode: Annotated[bool, typer.Option("--json", help="Emit core-facade JSON")] = False,
+    zoo_dir: Annotated[
+        Path | None, typer.Option("--zoo-dir", help="Override zoo/models directory")
+    ] = None,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Override artifacts directory"),
+    ] = None,
+    workspace_dir: Annotated[
+        Path | None, typer.Option("--workspace-dir", help="Override workspace root")
+    ] = None,
+) -> None:
+    """Evaluate classification precision variants and report conversion vs. quantization loss."""
+    env = run_evaluate_stage(
+        model_id,
+        run_id=run_id,
+        workers=workers,
+        force=force,
+        progress=not json_mode,
+        workspace_root=workspace_dir,
+        zoo_root=zoo_dir,
+        artifacts_root=artifacts_dir,
+    )
+    code = _render_evaluate_result(env.model_dump(mode="json"), json_mode=json_mode)
     raise typer.Exit(code=code)
 
 

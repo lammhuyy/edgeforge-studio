@@ -157,8 +157,8 @@ description: "Dependency-ordered task list for evaluating every precision varian
 
 **Purpose**: Strengthen static import-boundary and security tests and execute all repository and package validation gates.
 
-- [ ] T035 [P] Extend static AST import-boundary tests in `packages/core/tests/unit/test_import_boundaries.py` to assert `eval_metrics.py`, `eval_dataset.py`, and `stages/evaluate.py` are scanned and strictly free of `tensorflow`, `ai_edge_litert`, `tflite_runtime`, `torch`, and web imports, and verify `shell=False` plus complete strict type annotations across all new `src/` and `tests/` files
-- [ ] T036 Run full validation gates (`make contracts-check` at repository root, `ruff check src tests`, `mypy --strict src tests`, and `pytest -m "not slow and not gpu and not hardware"`) per [quickstart.md](quickstart.md)
+- [X] T035 [P] Extend static AST import-boundary tests in `packages/core/tests/unit/test_import_boundaries.py` to assert `eval_metrics.py`, `eval_dataset.py`, and `stages/evaluate.py` are scanned and strictly free of `tensorflow`, `ai_edge_litert`, `tflite_runtime`, `torch`, and web imports, and verify `shell=False` plus complete strict type annotations across all new `src/` and `tests/` files
+- [X] T036 Run full validation gates (`make contracts-check` at repository root, `ruff check src tests`, `mypy --strict src tests`, and `pytest -m "not slow and not gpu and not hardware"`) per [quickstart.md](quickstart.md)
 
 ---
 

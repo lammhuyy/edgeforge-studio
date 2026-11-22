@@ -16,6 +16,7 @@ from edgeforge_core.errors import EdgeForgeConvertError, build_stage_failure_err
 from edgeforge_core.manifest import list_zoo_manifests
 from edgeforge_core.provenance import load_toolchain_lock
 from edgeforge_core.stages.convert import run_convert_stage
+from edgeforge_core.stages.quantize import run_quantize_stage
 from edgeforge_core.stages.runner import resolve_worker_python
 
 
@@ -28,13 +29,14 @@ def run_stage(
     targets: list[str] | None = None,
     seed: int = 42,
     force: bool = False,
+    calibration_count: int | None = None,
     workspace_root: Path | None = None,
     zoo_root: Path | None = None,
     artifacts_root: Path | None = None,
     toolchain_lock_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run a single edgeforge_core pipeline stage and return a contract-compliant envelope."""
-    _ = (modes, targets)
+    _ = targets
     if stage == "convert":
         envelope = run_convert_stage(
             model_id,
@@ -48,18 +50,31 @@ def run_stage(
         )
         return envelope.model_dump(mode="json")
 
+    if stage == "quantize":
+        q_envelope = run_quantize_stage(
+            model_id,
+            modes=modes,
+            run_id=run_id,
+            seed=seed,
+            force=force,
+            calibration_count=calibration_count,
+            workspace_root=workspace_root,
+            zoo_root=zoo_root,
+            artifacts_root=artifacts_root,
+            toolchain_lock_path=toolchain_lock_path,
+        )
+        return q_envelope.model_dump(mode="json")
+
     err = build_stage_failure_error(
         stage="convert",
-        message=(
-            f"Unsupported or unimplemented stage {stage!r} in edgeforge_core 001-convert-zoo-fp32."
-        ),
+        message=f"Unsupported or unimplemented stage {stage!r}.",
         remediation=(
-            "Run stage='convert' for FP32 conversion; "
+            "Supported stages are 'convert' and 'quantize'; "
             "downstream stages are implemented in subsequent features."
         ),
     )
     return {
-        "schema_version": "1.1.0",
+        "schema_version": "1.2.0",
         "command": "convert",
         "ok": False,
         "data": None,

@@ -11,6 +11,7 @@ from referencing import Registry
 from edgeforge_core.cli import invoke_cli
 from edgeforge_core.facade import doctor, list_models, run_stage
 from tests.conftest import (
+    TinyCnnQuantizeWorkspace,
     TinyCnnWorkspace,
     validate_against_contract_schema,
     write_test_manifest,
@@ -211,3 +212,111 @@ def test_doctor_and_zoo_list_match_core_facade_schemas(
         contracts_registry,
     )
     assert bad_zoo_payload["error"]["stage"] == "zoo"
+
+
+def test_facade_and_cli_quantize_match_core_facade_schema(
+    tiny_cnn_quantize_env: TinyCnnQuantizeWorkspace,
+    contracts_registry: Registry[Any],
+) -> None:
+    """run_stage('quantize') and `edgeforge quantize --json` conform to cli-quantize v1.2.0."""
+    ws = tiny_cnn_quantize_env.base
+    conv = run_stage(
+        ws.model_id,
+        "convert",
+        run_id="run_q_facade_001",
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+    )
+    assert conv["ok"] is True
+
+    facade_payload = run_stage(
+        ws.model_id,
+        "quantize",
+        run_id="run_q_facade_001",
+        modes=["fp16", "int8_dynamic", "int8_full"],
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+    )
+    validate_against_contract_schema(
+        facade_payload,
+        "core-facade/schemas/cli-quantize.schema.json",
+        contracts_registry,
+    )
+    assert facade_payload["ok"] is True
+    assert [v["variant"] for v in facade_payload["data"]["variants"]] == [
+        "fp16",
+        "int8_dynamic",
+        "int8_full",
+    ]
+
+    code, stdout, stderr = invoke_cli(
+        [
+            "quantize",
+            ws.model_id,
+            "--modes",
+            "fp16,int8_dynamic,int8_full,int8_full_floatio",
+            "--run-id",
+            "run_q_facade_001",
+            "--seed",
+            "42",
+            "--zoo-dir",
+            str(ws.zoo_dir),
+            "--artifacts-dir",
+            str(ws.artifacts_dir),
+            "--workspace-dir",
+            str(ws.workspace_root),
+            "--json",
+        ]
+    )
+    assert code == 0, stderr
+    assert stderr == ""
+    cli_payload = json.loads(stdout)
+    validate_against_contract_schema(
+        cli_payload,
+        "core-facade/schemas/cli-quantize.schema.json",
+        contracts_registry,
+    )
+    assert cli_payload["ok"] is True
+    assert cli_payload["error"] is None
+    assert [v["variant"] for v in cli_payload["data"]["variants"]] == [
+        "fp16",
+        "int8_dynamic",
+        "int8_full",
+        "int8_full_floatio",
+    ]
+
+    bad_code, bad_out, _ = invoke_cli(
+        [
+            "quantize",
+            ws.model_id,
+            "--modes",
+            "fp32",
+            "--run-id",
+            "run_q_facade_001",
+            "--zoo-dir",
+            str(ws.zoo_dir),
+            "--artifacts-dir",
+            str(ws.artifacts_dir),
+            "--workspace-dir",
+            str(ws.workspace_root),
+            "--json",
+        ]
+    )
+    assert bad_code == 1
+    bad_payload = json.loads(bad_out)
+    validate_against_contract_schema(
+        bad_payload,
+        "core-facade/schemas/cli-quantize.schema.json",
+        contracts_registry,
+    )
+    validate_against_contract_schema(
+        bad_payload["error"],
+        "core-facade/schemas/structured-error.schema.json",
+        contracts_registry,
+    )
+    assert bad_payload["ok"] is False
+    assert bad_payload["error"]["stage"] == "quantize"

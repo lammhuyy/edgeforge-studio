@@ -247,6 +247,11 @@ def build_tiny_cnn_torch_module(weights_path: Path) -> Any:
     return module
 
 
+leaky_int8_op_test = build_tiny_cnn_torch_module
+broken_quant_params_test = build_tiny_cnn_torch_module
+broken_corr_sanity_test = build_tiny_cnn_torch_module
+
+
 def compute_parity_stats(
     ref_values: list[float],
     cand_values: list[float],

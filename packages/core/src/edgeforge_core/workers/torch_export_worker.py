@@ -184,6 +184,9 @@ def _run_torch_export(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_
         "broken_tflite_op_test",
         "broken_parity_mismatch_test",
         "broken_nan_output_test",
+        "leaky_int8_op_test",
+        "broken_quant_params_test",
+        "broken_corr_sanity_test",
     )
     if entrypoint_name != "mobilenetv2_035_96" and entrypoint_name not in known_tiny_entrypoints:
         msg = f"Unknown PyTorch entrypoint {req.entrypoint!r}"
@@ -326,6 +329,9 @@ def main(argv: list[str] | None = None) -> int:
             "broken_tflite_op_test",
             "broken_parity_mismatch_test",
             "broken_nan_output_test",
+            "leaky_int8_op_test",
+            "broken_quant_params_test",
+            "broken_corr_sanity_test",
         ):
             return _run_fixture_export(req, log_path)
         msg = (

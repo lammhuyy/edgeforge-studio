@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
+
 from edgeforge_core import __version__ as CORE_VERSION
 from edgeforge_core.calibration import CalibrationProvenance, prepare_calibration_dataset
 from edgeforge_core.errors import (
@@ -27,7 +29,7 @@ from edgeforge_core.provenance import (
     PACKAGE_ROOT,
     SAFE_ID_PATTERN,
     ArtifactDigest,
-    IoType,
+    CorrelationSanityReport,
     QuantizedVariantRecord,
     QuantizeMode,
     QuantizeStageName,
@@ -37,11 +39,16 @@ from edgeforge_core.provenance import (
     load_toolchain_lock,
     utc_now_iso,
 )
+from edgeforge_core.quantize_math import compute_output_correlation
 from edgeforge_core.stages.runner import QuantizeWorkerRequest, run_quantize_worker
 from edgeforge_core.store import (
     ArtifactStore,
     atomic_write_json,
     compute_sha256,
+)
+from edgeforge_core.tflite_flatbuffer import (
+    primary_offending_float_op,
+    verify_quantized_tflite,
 )
 
 SUPPORTED_QUANTIZE_MODES: tuple[QuantizeMode, ...] = (
@@ -250,39 +257,6 @@ def _resolve_convert_baseline(
     return active_run_id, onnx_path, onnx_digest, fp32_path, fp32_digest
 
 
-def _default_mode_verdict(
-    mode: QuantizeMode,
-    manifest_io_type: IoType,
-) -> tuple[IoType, bool, str]:
-    if mode == "fp16":
-        return (
-            "float32",
-            False,
-            "FP16 weights dequantized to float at runtime; contains float ops",
-        )
-    if mode == "int8_dynamic":
-        return (
-            "float32",
-            False,
-            "hybrid dynamic-range quantization with float activations requires float kernels",
-        )
-    if mode == "int8_full":
-        if manifest_io_type == "int8":
-            return ("int8", True, "all ops INT8")
-        if manifest_io_type == "uint8":
-            return ("uint8", True, "all ops INT8 (uint8 I/O)")
-        return (
-            "float32",
-            False,
-            "partial MCU suitability: integer internals with float32 I/O",
-        )
-    return (
-        "float32",
-        False,
-        "partial MCU suitability: integer internals with float32 I/O",
-    )
-
-
 def run_quantize_stage(
     model_id: str,
     *,
@@ -421,23 +395,124 @@ def run_quantize_stage(
                 python_executable=tf_python,
             )
 
+            # Gate 1: TensorFlow-free FlatBuffer verification in core (dtypes, qparams, float ops)
+            check_report = verify_quantized_tflite(
+                tmp_tflite,
+                mode=mode,
+                manifest_io_type=manifest.quantization.io_type,
+                leak_policy=manifest.quantization.leak_policy,
+            )
+            if check_report.status == "failed":
+                ArtifactStore.cleanup_temp_files(tmp_tflite)
+                if not check_report.io_dtype_valid or not check_report.quant_params_valid:
+                    raise EdgeForgeConvertError(
+                        build_stage_failure_error(
+                            stage=stage_name,
+                            message=(
+                                f"{stage_name} failed post-quantization verification: "
+                                f"{check_report.mcu_deployable_reason}"
+                            ),
+                            raw_log=check_report.mcu_deployable_reason,
+                            op_name_if_known=None,
+                            remediation=(
+                                "Inspect tensor quantization scales (>0, finite), zero-point "
+                                "dtype bounds, and manifest quantization.io_type."
+                            ),
+                        )
+                    )
+                offending_op = primary_offending_float_op(check_report.float_ops_detected)
+                raise EdgeForgeConvertError(
+                    build_stage_failure_error(
+                        stage=stage_name,
+                        message=(
+                            f"{stage_name} quantization leak detected under leak_policy='fail': "
+                            f"remaining float operators {check_report.float_ops_detected}."
+                        ),
+                        raw_log=check_report.mcu_deployable_reason,
+                        op_name_if_known=offending_op,
+                        remediation=(
+                            "Replace offending float operators with INT8-quantizable equivalents "
+                            "or set quantization.leak_policy to 'flag' if non-MCU fallback "
+                            "is acceptable."
+                        ),
+                    )
+                )
+
+            # Gate 2: INT8 vs FP32 correlation sanity check in core (not an accuracy claim)
+            corr_report: CorrelationSanityReport | None = None
+            if mode != "fp16":
+                if (
+                    not fp32_sanity_outputs_path.is_file()
+                    or var_out_npy is None
+                    or not var_out_npy.is_file()
+                ):
+                    ArtifactStore.cleanup_temp_files(tmp_tflite)
+                    raise EdgeForgeConvertError(
+                        build_stage_failure_error(
+                            stage=stage_name,
+                            message=(
+                                f"{stage_name} missing sanity inference outputs "
+                                "for correlation check."
+                            ),
+                            remediation="Inspect stage.log for TFLite CPU sanity inference errors.",
+                        )
+                    )
+                fp32_arr = np.load(fp32_sanity_outputs_path, allow_pickle=False)
+                var_arr = np.load(var_out_npy, allow_pickle=False)
+                corr_report = compute_output_correlation(
+                    fp32_arr,
+                    var_arr,
+                    mode=mode,
+                    seed=seed,
+                    threshold_min=manifest.quantization.correlation_min,
+                )
+                if not corr_report.passed:
+                    ArtifactStore.cleanup_temp_files(tmp_tflite)
+                    raise EdgeForgeConvertError(
+                        build_stage_failure_error(
+                            stage=stage_name,
+                            message=(
+                                f"{stage_name} failed INT8-vs-FP32 output correlation sanity check "
+                                f"(not an accuracy claim): pearson_r={corr_report.correlation:.4f} "
+                                f"< threshold={corr_report.threshold_min} "
+                                f"(all_finite={corr_report.all_finite}, "
+                                f"non_degenerate={corr_report.non_degenerate})."
+                            ),
+                            remediation=(
+                                "Inspect calibration distribution, preprocessing scaling, or "
+                                "quantization.correlation_min threshold."
+                            ),
+                        )
+                    )
+
             logical_name = f"{mode}_tflite"
             variant_digest = store.store_stage_output(tmp_tflite, logical_name, dest_tflite)
-            compression_ratio = round(fp32_size_bytes / variant_digest.size_bytes, 4)
-            eff_io_type, mcu_deployable, mcu_reason = _default_mode_verdict(
-                mode, manifest.quantization.io_type
+            check_tmp = tmp_dir / f"{stage_name}_quantization_check.json.tmp"
+            atomic_write_json(check_tmp, check_report.model_dump(mode="json"))
+            check_digest = store.store_stage_output(
+                check_tmp, "quantization_check", stage_dir / "quantization_check.json"
             )
+            stage_outputs: list[ArtifactDigest] = [variant_digest, check_digest]
+            if corr_report is not None:
+                corr_tmp = tmp_dir / f"{stage_name}_correlation_sanity.json.tmp"
+                atomic_write_json(corr_tmp, corr_report.model_dump(mode="json"))
+                corr_digest = store.store_stage_output(
+                    corr_tmp, "correlation_sanity", stage_dir / "correlation_sanity.json"
+                )
+                stage_outputs.append(corr_digest)
+
+            compression_ratio = round(fp32_size_bytes / variant_digest.size_bytes, 4)
             variant_record = QuantizedVariantRecord(
                 variant=mode,
                 tflite_path_rel=variant_digest.path_rel,
                 model_sha256=variant_digest.sha256,
                 file_size_bytes=variant_digest.size_bytes,
                 compression_ratio=compression_ratio,
-                mcu_deployable=mcu_deployable,
-                mcu_deployable_reason=mcu_reason,
-                io_type=eff_io_type,
-                float_ops_detected=[],
-                correlation_sanity=None,
+                mcu_deployable=check_report.mcu_deployable,
+                mcu_deployable_reason=check_report.mcu_deployable_reason,
+                io_type=check_report.expected_io_dtype,
+                float_ops_detected=check_report.float_ops_detected,
+                correlation_sanity=corr_report.to_summary() if corr_report is not None else None,
             )
 
             raw_versions = res.payload.get("tool_versions") or {}
@@ -455,7 +530,7 @@ def run_quantize_stage(
                 art_root, manifest.id, stage_name, exclude_run_id=active_run_id
             )
             rerun_cmp = compute_rerun_comparison(
-                [variant_digest], prior_found[1] if prior_found else None
+                stage_outputs, prior_found[1] if prior_found else None
             )
 
             stage_manifest = RunStageManifest(
@@ -463,12 +538,13 @@ def run_quantize_stage(
                 run_id=active_run_id,
                 stage=stage_name,
                 inputs=[onnx_digest, fp32_digest, manifest_digest],
-                outputs=[variant_digest],
+                outputs=stage_outputs,
                 tool_versions=stage_versions,
                 parameters={
                     "mode": mode,
-                    "io_type": eff_io_type,
+                    "io_type": check_report.expected_io_dtype,
                     "leak_policy": manifest.quantization.leak_policy,
+                    "check_status": check_report.status,
                     "calibration_count": (
                         cal_provenance.requested_count
                         if mode in ("int8_full", "int8_full_floatio") and cal_provenance is not None
@@ -495,7 +571,8 @@ def run_quantize_stage(
             sub_stages_meta[stage_name] = {
                 "duration_sec": m_duration,
                 "cache_hit": False,
-                "mcu_deployable": mcu_deployable,
+                "check_status": check_report.status,
+                "mcu_deployable": check_report.mcu_deployable,
                 "compression_ratio": compression_ratio,
             }
 

@@ -13,7 +13,12 @@ import numpy as np
 from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from edgeforge_core.provenance import SAFE_ID_PATTERN, SEMVER_PATTERN
+from edgeforge_core.provenance import (
+    SAFE_ID_PATTERN,
+    SEMVER_PATTERN,
+    CorrelationSanityReport,
+    QuantizeMode,
+)
 
 RoundingMode = Literal["round_half_to_even", "round_half_away_from_zero"]
 
@@ -104,3 +109,77 @@ def dequantize_affine(
         else [int(x) for x in values]
     )
     return [(q - zero_point) * scale for q in flat]
+
+
+def compute_output_correlation(
+    fp32_outputs: Sequence[float] | NDArray[Any],
+    variant_outputs: Sequence[float] | NDArray[Any],
+    *,
+    mode: QuantizeMode,
+    seed: int,
+    threshold_min: float = 0.90,
+) -> CorrelationSanityReport:
+    """Compute Pearson correlation between FP32 and dequantized INT8 outputs (sanity check only)."""
+    fp32_arr = np.asarray(fp32_outputs, dtype=np.float64)
+    var_arr = np.asarray(variant_outputs, dtype=np.float64)
+    sample_count = int(fp32_arr.shape[0]) if fp32_arr.ndim >= 1 and fp32_arr.shape[0] > 0 else 1
+
+    fp32_flat = fp32_arr.reshape(-1)
+    var_flat = var_arr.reshape(-1)
+    if fp32_flat.size == 0 or fp32_flat.size != var_flat.size:
+        raise ValueError(
+            f"Correlation outputs must be non-empty with equal size "
+            f"(got {fp32_flat.size} vs {var_flat.size})"
+        )
+
+    all_finite = bool(np.all(np.isfinite(fp32_flat)) and np.all(np.isfinite(var_flat)))
+    if not all_finite:
+        return CorrelationSanityReport(
+            mode=mode,
+            seed=seed,
+            sample_count=sample_count,
+            correlation=0.0,
+            threshold_min=threshold_min,
+            all_finite=False,
+            non_degenerate=False,
+            passed=False,
+        )
+
+    fp32_std = float(np.std(fp32_flat))
+    var_std = float(np.std(var_flat))
+    non_degenerate = fp32_std > 1e-12 and var_std > 1e-12
+    if not non_degenerate:
+        return CorrelationSanityReport(
+            mode=mode,
+            seed=seed,
+            sample_count=sample_count,
+            correlation=0.0,
+            threshold_min=threshold_min,
+            all_finite=True,
+            non_degenerate=False,
+            passed=False,
+        )
+
+    raw_r = float(np.corrcoef(fp32_flat, var_flat)[0, 1])
+    if not math.isfinite(raw_r):
+        return CorrelationSanityReport(
+            mode=mode,
+            seed=seed,
+            sample_count=sample_count,
+            correlation=0.0,
+            threshold_min=threshold_min,
+            all_finite=True,
+            non_degenerate=False,
+            passed=False,
+        )
+    clamped_r = max(-1.0, min(1.0, raw_r))
+    return CorrelationSanityReport(
+        mode=mode,
+        seed=seed,
+        sample_count=sample_count,
+        correlation=round(clamped_r, 6),
+        threshold_min=threshold_min,
+        all_finite=True,
+        non_degenerate=True,
+        passed=clamped_r >= threshold_min,
+    )

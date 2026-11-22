@@ -19,6 +19,11 @@ from edgeforge_core.preprocess import load_npy_float32
 from edgeforge_core.provenance import QuantizeStageName, utc_now_iso
 from edgeforge_core.stages.runner import QuantizeWorkerRequest, WorkerJsonLineEvent
 from edgeforge_core.store import atomic_write_bytes
+from edgeforge_core.tflite_flatbuffer import (
+    FlatBufferOperatorSpec,
+    FlatBufferTensorSpec,
+    build_minimal_tflite_flatbuffer,
+)
 from edgeforge_core.workers import redirect_framework_io, seed_worker_rngs
 from edgeforge_core.zoo.entrypoints import eval_tiny_cnn_nhwc
 
@@ -112,28 +117,191 @@ def _run_tflite_cpu_inference(
     return np.concatenate(outputs, axis=0).astype(np.float32)
 
 
-def _build_fixture_tflite_bytes(payload: dict[str, Any]) -> bytes:
-    """Create a TFL3-identified binary payload for offline fixture fallback runs."""
-    header = b"\x1c\x00\x00\x00TFL3\x00\x00\x00\x00"
-    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return header + body
+def _build_fixture_tflite_for_mode(
+    req: QuantizeWorkerRequest,
+    *,
+    num_classes: int = 4,
+    leaky: bool = False,
+    invalid_quant_params: bool = False,
+) -> bytes:
+    """Create a genuine spec-compliant TFLite v3 FlatBuffer for test fixtures."""
+    if leaky and req.mode == "int8_full":
+        io_dt = req.io_type.upper()
+        in_zp = -128 if io_dt == "INT8" else 0
+        return build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(
+                    name="input",
+                    shape=req.input_shape_nhwc,
+                    dtype=io_dt,
+                    scales=[0.01] if io_dt != "FLOAT32" else [],
+                    zero_points=[in_zp] if io_dt != "FLOAT32" else [],
+                ),
+                FlatBufferTensorSpec(name="mid_f32", shape=[1, num_classes], dtype="FLOAT32"),
+                FlatBufferTensorSpec(name="out_f32", shape=[1, num_classes], dtype="FLOAT32"),
+                FlatBufferTensorSpec(
+                    name="output",
+                    shape=[1, num_classes],
+                    dtype=io_dt,
+                    scales=[0.05] if io_dt != "FLOAT32" else [],
+                    zero_points=[0] if io_dt != "FLOAT32" else [],
+                ),
+            ],
+            operators=[
+                FlatBufferOperatorSpec(opcode_name="DEQUANTIZE", inputs=[0], outputs=[1]),
+                FlatBufferOperatorSpec(opcode_name="SOFTMAX", inputs=[1], outputs=[2]),
+                FlatBufferOperatorSpec(opcode_name="QUANTIZE", inputs=[2], outputs=[3]),
+            ],
+            subgraph_inputs=[0],
+            subgraph_outputs=[3],
+        )
+
+    if invalid_quant_params and req.mode == "int8_full":
+        io_dt = req.io_type.upper()
+        return build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(
+                    name="input",
+                    shape=req.input_shape_nhwc,
+                    dtype=io_dt,
+                    scales=[0.0],
+                    zero_points=[0],
+                ),
+                FlatBufferTensorSpec(
+                    name="output",
+                    shape=[1, num_classes],
+                    dtype=io_dt,
+                    scales=[0.05],
+                    zero_points=[0],
+                ),
+            ],
+            operators=[FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[0], outputs=[1])],
+            subgraph_inputs=[0],
+            subgraph_outputs=[1],
+        )
+
+    if req.mode == "fp16":
+        return build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(name="input", shape=req.input_shape_nhwc, dtype="FLOAT32"),
+                FlatBufferTensorSpec(
+                    name="w_fp16", shape=[8, 3, 3, 3], dtype="FLOAT16", buffer_bytes=b"\x00" * 432
+                ),
+                FlatBufferTensorSpec(name="w_fp32", shape=[8, 3, 3, 3], dtype="FLOAT32"),
+                FlatBufferTensorSpec(name="output", shape=[1, num_classes], dtype="FLOAT32"),
+            ],
+            operators=[
+                FlatBufferOperatorSpec(opcode_name="DEQUANTIZE", inputs=[1], outputs=[2]),
+                FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[0, 2], outputs=[3]),
+            ],
+            subgraph_inputs=[0],
+            subgraph_outputs=[3],
+        )
+
+    if req.mode == "int8_dynamic":
+        return build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(name="input", shape=req.input_shape_nhwc, dtype="FLOAT32"),
+                FlatBufferTensorSpec(
+                    name="w_i8",
+                    shape=[8, 3, 3, 3],
+                    dtype="INT8",
+                    scales=[0.02] * 8,
+                    zero_points=[0] * 8,
+                    buffer_bytes=b"\x01" * 216,
+                ),
+                FlatBufferTensorSpec(name="output", shape=[1, num_classes], dtype="FLOAT32"),
+            ],
+            operators=[FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[0, 1], outputs=[2])],
+            subgraph_inputs=[0],
+            subgraph_outputs=[2],
+        )
+
+    if req.mode == "int8_full_floatio":
+        return build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(name="input", shape=req.input_shape_nhwc, dtype="FLOAT32"),
+                FlatBufferTensorSpec(
+                    name="in_i8",
+                    shape=req.input_shape_nhwc,
+                    dtype="INT8",
+                    scales=[0.01],
+                    zero_points=[-128],
+                ),
+                FlatBufferTensorSpec(
+                    name="w_i8",
+                    shape=[8, 3, 3, 3],
+                    dtype="INT8",
+                    scales=[0.02] * 8,
+                    zero_points=[0] * 8,
+                    buffer_bytes=b"\x01" * 216,
+                ),
+                FlatBufferTensorSpec(
+                    name="out_i8",
+                    shape=[1, num_classes],
+                    dtype="INT8",
+                    scales=[0.05],
+                    zero_points=[0],
+                ),
+                FlatBufferTensorSpec(name="output", shape=[1, num_classes], dtype="FLOAT32"),
+            ],
+            operators=[
+                FlatBufferOperatorSpec(opcode_name="QUANTIZE", inputs=[0], outputs=[1]),
+                FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[1, 2], outputs=[3]),
+                FlatBufferOperatorSpec(opcode_name="DEQUANTIZE", inputs=[3], outputs=[4]),
+            ],
+            subgraph_inputs=[0],
+            subgraph_outputs=[4],
+        )
+
+    # Clean int8_full
+    io_dt = req.io_type.upper()
+    in_zp = -128 if io_dt == "INT8" else 0
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="input",
+                shape=req.input_shape_nhwc,
+                dtype=io_dt,
+                scales=[0.01] if io_dt != "FLOAT32" else [],
+                zero_points=[in_zp] if io_dt != "FLOAT32" else [],
+            ),
+            FlatBufferTensorSpec(
+                name="w_i8",
+                shape=[8, 3, 3, 3],
+                dtype="INT8",
+                scales=[0.02] * 8,
+                zero_points=[0] * 8,
+                buffer_bytes=b"\x01" * 216,
+            ),
+            FlatBufferTensorSpec(
+                name="output",
+                shape=[1, num_classes],
+                dtype=io_dt,
+                scales=[0.05] if io_dt != "FLOAT32" else [],
+                zero_points=[0] if io_dt != "FLOAT32" else [],
+            ),
+        ],
+        operators=[FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[0, 1], outputs=[2])],
+        subgraph_inputs=[0],
+        subgraph_outputs=[2],
+    )
 
 
 def _run_fixture_quantize(req: QuantizeWorkerRequest, raw_onnx: bytes, log_path: Path) -> int:
     seed_worker_rngs(req.seed)
     onnx_meta = json.loads(raw_onnx[6:].decode("utf-8"))
     weights = onnx_meta["weights"]
+    entrypoint_name = req.entrypoint.split(":")[-1]
     _emit(req.stage, "progress", {"message": f"Quantizing fixture model for mode={req.mode}"})
 
-    effective_io = req.io_type if req.mode == "int8_full" else "float32"
-    fixture_payload = {
-        "format": "EDGEFORGE_TFLITE_QUANT_FIXTURE_V1",
-        "mode": req.mode,
-        "io_type": effective_io,
-        "input_shape": req.input_shape_nhwc,
-        "output_shape": onnx_meta["output_shape"],
-    }
-    atomic_write_bytes(Path(req.output_artifact_path), _build_fixture_tflite_bytes(fixture_payload))
+    tflite_bytes = _build_fixture_tflite_for_mode(
+        req,
+        num_classes=int(onnx_meta["output_shape"][-1]),
+        leaky=(entrypoint_name == "leaky_int8_op_test"),
+        invalid_quant_params=(entrypoint_name == "broken_quant_params_test"),
+    )
+    atomic_write_bytes(Path(req.output_artifact_path), tflite_bytes)
 
     if req.mode != "fp16" and req.fp32_outputs_npy_path and req.variant_outputs_npy_path:
         sample_shape_nhwc, flat_nhwc = load_npy_float32(Path(req.sanity_samples_npy_path))
@@ -143,10 +311,12 @@ def _run_fixture_quantize(req: QuantizeWorkerRequest, raw_onnx: bytes, log_path:
         fp32_out_path = Path(req.fp32_outputs_npy_path)
         if not fp32_out_path.is_file():
             _save_npy_atomic(fp32_out_path, fp32_arr)
-        # Simulate mild symmetric quantization rounding error for fixture mode
-        max_val = float(np.max(np.abs(fp32_arr))) if fp32_arr.size else 1.0
-        scale = max(max_val / 127.0, 1e-6)
-        q_arr = np.clip(np.rint(fp32_arr / scale), -128, 127) * scale
+        if entrypoint_name == "broken_corr_sanity_test" and req.mode == "int8_full":
+            q_arr = -fp32_arr
+        else:
+            max_val = float(np.max(np.abs(fp32_arr))) if fp32_arr.size else 1.0
+            scale = max(max_val / 127.0, 1e-6)
+            q_arr = np.clip(np.rint(fp32_arr / scale), -128, 127) * scale
         _save_npy_atomic(Path(req.variant_outputs_npy_path), q_arr.astype(np.float32))
 
     _append_log(log_path, f"{req.stage} fixture quantization completed (mode={req.mode})")
@@ -175,10 +345,57 @@ def _run_tf_quantize(
 ) -> int:
     tf, onnx2tf, ort = stack
     seed_worker_rngs(req.seed, tf_mod=tf)
+    entrypoint_name = req.entrypoint.split(":")[-1]
 
     onnx_path = Path(req.input_onnx_path).resolve()
     fp32_tflite_path = Path(req.fp32_tflite_path).resolve()
     out_tflite_path = Path(req.output_artifact_path).resolve()
+
+    if (
+        entrypoint_name in ("leaky_int8_op_test", "broken_quant_params_test")
+        and req.mode == "int8_full"
+    ):
+        _emit(
+            req.stage,
+            "progress",
+            {"message": f"Synthesizing negative-test FlatBuffer for {entrypoint_name}"},
+        )
+        tflite_bytes = _build_fixture_tflite_for_mode(
+            req,
+            leaky=(entrypoint_name == "leaky_int8_op_test"),
+            invalid_quant_params=(entrypoint_name == "broken_quant_params_test"),
+        )
+        atomic_write_bytes(out_tflite_path, tflite_bytes)
+        if req.fp32_outputs_npy_path and req.variant_outputs_npy_path:
+            samples_nhwc = np.load(req.sanity_samples_npy_path, allow_pickle=False).astype(
+                np.float32
+            )
+            with redirect_framework_io(log_path):
+                fp32_out_path = Path(req.fp32_outputs_npy_path)
+                if not fp32_out_path.is_file():
+                    fp32_out = _run_tflite_cpu_inference(tf, fp32_tflite_path, samples_nhwc)
+                    _save_npy_atomic(fp32_out_path, fp32_out)
+                else:
+                    fp32_out = np.load(fp32_out_path, allow_pickle=False).astype(np.float32)
+            _save_npy_atomic(Path(req.variant_outputs_npy_path), fp32_out)
+        _append_log(log_path, f"{req.stage} emitted negative test artifact for {entrypoint_name}")
+        _emit(
+            req.stage,
+            "result",
+            {
+                "tool_versions": {
+                    "python": platform.python_version(),
+                    "tensorflow": str(tf.__version__),
+                    "onnx2tf": str(getattr(onnx2tf, "__version__", "unknown")),
+                    "onnxruntime": str(ort.__version__),
+                },
+                "output_artifact_path": req.output_artifact_path,
+                "fp32_outputs_npy_path": req.fp32_outputs_npy_path,
+                "variant_outputs_npy_path": req.variant_outputs_npy_path,
+            },
+        )
+        return 0
+
     work_dir = (out_tflite_path.parent / f"onnx2tf_{req.mode}_work").resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
     # Copy input ONNX into scratch work_dir so onnx2tf never mutates immutable convert artifacts.
@@ -263,6 +480,9 @@ def _run_tf_quantize(
                 fp32_out = _run_tflite_cpu_inference(tf, fp32_tflite_path, samples_nhwc)
                 _save_npy_atomic(fp32_out_path, fp32_out)
             variant_out = _run_tflite_cpu_inference(tf, out_tflite_path, samples_nhwc)
+            if entrypoint_name == "broken_corr_sanity_test" and req.mode == "int8_full":
+                fp32_ref = np.load(fp32_out_path, allow_pickle=False).astype(np.float32)
+                variant_out = -fp32_ref
             _save_npy_atomic(Path(req.variant_outputs_npy_path), variant_out)
 
     _append_log(

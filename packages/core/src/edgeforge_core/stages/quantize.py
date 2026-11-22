@@ -10,9 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
-import numpy as np
-
 from edgeforge_core import __version__ as CORE_VERSION
+from edgeforge_core.calibration import CalibrationProvenance, prepare_calibration_dataset
 from edgeforge_core.errors import (
     EdgeForgeConvertError,
     QuantizeCliData,
@@ -22,7 +21,6 @@ from edgeforge_core.errors import (
 from edgeforge_core.manifest import ZooModelManifest, load_zoo_model_by_id
 from edgeforge_core.preprocess import (
     generate_parity_samples_nhwc,
-    preprocess_image_array,
     save_npy_float32,
 )
 from edgeforge_core.provenance import (
@@ -252,64 +250,6 @@ def _resolve_convert_baseline(
     return active_run_id, onnx_path, onnx_digest, fp32_path, fp32_digest
 
 
-def _prepare_calibration_batch_basic(
-    manifest: ZooModelManifest,
-    *,
-    effective_count: int,
-    dest_npy_path: Path,
-) -> Path:
-    """Load and preprocess calibration .npy samples through the single manifest preprocess path."""
-    cal_spec = manifest.datasets.calibration
-    base_dir = Path(cal_spec.path)
-    split_dir = base_dir / cal_spec.split if cal_spec.split else base_dir
-    if not split_dir.is_dir():
-        raise EdgeForgeConvertError(
-            build_stage_failure_error(
-                stage="quantize",
-                message=f"Calibration dataset directory not found: {split_dir}",
-                remediation=(
-                    "Ensure datasets.calibration.path/split points to a valid dataset directory."
-                ),
-            )
-        )
-    sample_files = sorted(split_dir.rglob("*.npy"))
-    if len(sample_files) < effective_count:
-        raise EdgeForgeConvertError(
-            build_stage_failure_error(
-                stage="quantize",
-                message=(
-                    f"Calibration dataset {split_dir} has {len(sample_files)} samples, "
-                    f"fewer than requested {effective_count}."
-                ),
-                remediation="Provide sufficient calibration samples or adjust calibration count.",
-            )
-        )
-
-    rng = np.random.default_rng(cal_spec.seed)
-    indices = rng.choice(len(sample_files), size=effective_count, replace=False)
-    selected = [sample_files[int(i)] for i in indices]
-
-    _, target_h, target_w, _ = manifest.input.shape
-    src_order = (
-        "RGB" if manifest.preprocess.color_order == "NONE" else manifest.preprocess.color_order
-    )
-    processed = [
-        preprocess_image_array(
-            np.load(path, allow_pickle=False),
-            src_color_order=src_order,
-            preprocess=manifest.preprocess,
-            target_height=target_h,
-            target_width=target_w,
-        )[0]
-        for path in selected
-    ]
-    stacked = np.stack(processed, axis=0).astype(np.float32)
-    dest_npy_path.parent.mkdir(parents=True, exist_ok=True)
-    with dest_npy_path.open("wb") as fh:
-        np.save(fh, stacked, allow_pickle=False)
-    return dest_npy_path
-
-
 def _default_mode_verdict(
     mode: QuantizeMode,
     manifest_io_type: IoType,
@@ -418,17 +358,13 @@ def run_quantize_stage(
         needs_calibration = any(
             m in ("int8_full", "int8_full_floatio") for m in requested_modes
         )
-        effective_cal_count = (
-            calibration_count
-            if calibration_count is not None
-            else manifest.datasets.calibration.count
-        )
         cal_npy_path: Path | None = None
+        cal_provenance: CalibrationProvenance | None = None
         if needs_calibration:
-            cal_npy_path = _prepare_calibration_batch_basic(
+            cal_npy_path, cal_provenance = prepare_calibration_dataset(
                 manifest,
-                effective_count=effective_cal_count,
                 dest_npy_path=tmp_dir / "calibration_samples_nhwc.npy",
+                calibration_count=calibration_count,
             )
 
         fp32_size_bytes = fp32_path.stat().st_size
@@ -534,7 +470,14 @@ def run_quantize_stage(
                     "io_type": eff_io_type,
                     "leak_policy": manifest.quantization.leak_policy,
                     "calibration_count": (
-                        effective_cal_count if mode in ("int8_full", "int8_full_floatio") else None
+                        cal_provenance.requested_count
+                        if mode in ("int8_full", "int8_full_floatio") and cal_provenance is not None
+                        else None
+                    ),
+                    "calibration_provenance": (
+                        cal_provenance.model_dump(mode="json")
+                        if mode in ("int8_full", "int8_full_floatio") and cal_provenance is not None
+                        else None
                     ),
                     "cache_hit": False,
                 },
@@ -575,7 +518,12 @@ def run_quantize_stage(
                 "modes": list(requested_modes),
                 "io_type": manifest.quantization.io_type,
                 "leak_policy": manifest.quantization.leak_policy,
-                "calibration_count": effective_cal_count if needs_calibration else None,
+                "calibration_count": (
+                    cal_provenance.requested_count if cal_provenance is not None else None
+                ),
+                "calibration_provenance": (
+                    cal_provenance.model_dump(mode="json") if cal_provenance is not None else None
+                ),
                 "sub_stages": sub_stages_meta,
             },
             seed=seed,

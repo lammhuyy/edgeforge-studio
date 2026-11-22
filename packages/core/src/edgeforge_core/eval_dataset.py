@@ -52,6 +52,15 @@ class LabeledEvalSample(BaseModel):
 
 
 @dataclass(frozen=True)
+class EvaluationDatasetPlan:
+    """Pre-flight verified and deterministically sampled evaluation dataset metadata."""
+
+    selected_samples: tuple[LabeledEvalSample, ...]
+    provenance: DatasetProvenance
+    dataset_sha256: str
+
+
+@dataclass(frozen=True)
 class EvaluationDatasetBundle:
     """Preprocessed evaluation batch, ground-truth labels, and dataset provenance."""
 
@@ -374,12 +383,8 @@ def _enumerate_labeled_eval_split(
     return split_dir, records, False
 
 
-def prepare_evaluation_dataset(
-    manifest: ZooModelManifest,
-    *,
-    dest_npy_path: Path,
-) -> EvaluationDatasetBundle:
-    """Verify calibration/eval disjointness, sample deterministically, and preprocess inputs."""
+def select_evaluation_dataset(manifest: ZooModelManifest) -> EvaluationDatasetPlan:
+    """Verify calibration/eval disjointness, sample deterministically, and resolve provenance."""
     cal_spec = manifest.datasets.calibration
     eval_spec = manifest.datasets.evaluation
     eval_base_dir = Path(eval_spec.path).resolve()
@@ -432,34 +437,6 @@ def prepare_evaluation_dataset(
     chosen_indices = rng.choice(len(eval_records), size=eval_spec.count, replace=False)
     selected = tuple(eval_records[int(idx)] for idx in chosen_indices)
 
-    _, target_h, target_w, _ = manifest.input.shape
-    color_order = manifest.preprocess.color_order
-    default_order: Literal["RGB", "BGR", "GRAY"] = "RGB" if color_order == "NONE" else color_order
-
-    processed: list[NDArray[np.float32]] = []
-    labels_list: list[int] = []
-    for rec in selected:
-        try:
-            hwc_arr, actual_order = _load_sample_hwc(
-                Path(rec.path), default_color_order=default_order
-            )
-        except EdgeForgeConvertError as exc:
-            raise _remap_eval_error(exc) from exc
-        processed.append(
-            preprocess_image_array(
-                hwc_arr,
-                src_color_order=actual_order,
-                preprocess=manifest.preprocess,
-                target_height=target_h,
-                target_width=target_w,
-            )[0]
-        )
-        labels_list.append(rec.label)
-
-    samples_nhwc = np.stack(processed, axis=0).astype(np.float32)
-    labels_arr = np.asarray(labels_list, dtype=np.int64)
-    _save_npy_atomic(dest_npy_path, samples_nhwc)
-
     canonical_digest_payload = [
         {
             "sample_id": rec.sample_id,
@@ -481,11 +458,63 @@ def prepare_evaluation_dataset(
         meta=meta,
     )
 
-    return EvaluationDatasetBundle(
-        samples_npy_path=dest_npy_path,
-        samples_nhwc=samples_nhwc,
-        labels=labels_arr,
+    return EvaluationDatasetPlan(
         selected_samples=selected,
         provenance=provenance,
         dataset_sha256=dataset_sha256,
     )
+
+
+def preprocess_evaluation_dataset(
+    plan: EvaluationDatasetPlan,
+    manifest: ZooModelManifest,
+    *,
+    dest_npy_path: Path,
+) -> EvaluationDatasetBundle:
+    """Decode and preprocess selected samples through the single manifest path into dest_npy."""
+    _, target_h, target_w, _ = manifest.input.shape
+    color_order = manifest.preprocess.color_order
+    default_order: Literal["RGB", "BGR", "GRAY"] = "RGB" if color_order == "NONE" else color_order
+
+    processed: list[NDArray[np.float32]] = []
+    labels_list: list[int] = []
+    for rec in plan.selected_samples:
+        try:
+            hwc_arr, actual_order = _load_sample_hwc(
+                Path(rec.path), default_color_order=default_order
+            )
+        except EdgeForgeConvertError as exc:
+            raise _remap_eval_error(exc) from exc
+        processed.append(
+            preprocess_image_array(
+                hwc_arr,
+                src_color_order=actual_order,
+                preprocess=manifest.preprocess,
+                target_height=target_h,
+                target_width=target_w,
+            )[0]
+        )
+        labels_list.append(rec.label)
+
+    samples_nhwc = np.stack(processed, axis=0).astype(np.float32)
+    labels_arr = np.asarray(labels_list, dtype=np.int64)
+    _save_npy_atomic(dest_npy_path, samples_nhwc)
+
+    return EvaluationDatasetBundle(
+        samples_npy_path=dest_npy_path,
+        samples_nhwc=samples_nhwc,
+        labels=labels_arr,
+        selected_samples=plan.selected_samples,
+        provenance=plan.provenance,
+        dataset_sha256=plan.dataset_sha256,
+    )
+
+
+def prepare_evaluation_dataset(
+    manifest: ZooModelManifest,
+    *,
+    dest_npy_path: Path,
+) -> EvaluationDatasetBundle:
+    """Verify calibration/eval disjointness, sample deterministically, and preprocess inputs."""
+    plan = select_evaluation_dataset(manifest)
+    return preprocess_evaluation_dataset(plan, manifest, dest_npy_path=dest_npy_path)

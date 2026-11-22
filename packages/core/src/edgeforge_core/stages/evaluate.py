@@ -11,9 +11,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import ValidationError
 
 from edgeforge_core import __version__ as CORE_VERSION
 from edgeforge_core.errors import (
@@ -23,7 +25,11 @@ from edgeforge_core.errors import (
     StructuredError,
     build_stage_failure_error,
 )
-from edgeforge_core.eval_dataset import prepare_evaluation_dataset
+from edgeforge_core.eval_dataset import (
+    EvaluationDatasetPlan,
+    preprocess_evaluation_dataset,
+    select_evaluation_dataset,
+)
 from edgeforge_core.eval_metrics import (
     compute_accuracy_loss,
     compute_classification_metrics,
@@ -39,6 +45,7 @@ from edgeforge_core.provenance import (
     QuantizationLossRecord,
     RunStageManifest,
     SourceExecutionDevice,
+    ToolchainLock,
     VariantEvaluationRecord,
     VariantName,
     compute_rerun_comparison,
@@ -363,6 +370,146 @@ def _build_fixture_context_if_applicable(
     return None
 
 
+def _build_locked_eval_tool_versions(lock: ToolchainLock) -> dict[str, str]:
+    versions: dict[str, str] = {"edgeforge_core": CORE_VERSION}
+    for env_name in ("core", "torch-export"):
+        env_spec = lock.environments.get(env_name)
+        if env_spec is None:
+            continue
+        versions[f"{env_name}.python"] = env_spec.python_version
+        for pkg_name, pkg_ver in env_spec.packages.items():
+            versions[f"{env_name}.{pkg_name}"] = pkg_ver
+    return versions
+
+
+def _compute_evaluate_stage_input_hash(
+    store: ArtifactStore,
+    *,
+    manifest: ZooModelManifest,
+    stage_inputs: list[ArtifactDigest],
+    eval_plan: EvaluationDatasetPlan,
+    resolved_variants: list[_ResolvedVariantArtifact],
+    lock: ToolchainLock,
+) -> str:
+    """Compute canonical SHA-256 input hash excluding worker count and run_id."""
+    manifest_subset: dict[str, Any] = {
+        "task": manifest.task,
+        "entrypoint": manifest.source.entrypoint,
+        "source_framework": manifest.source.framework,
+        "input": manifest.input.model_dump(mode="json"),
+        "preprocess": manifest.preprocess.model_dump(mode="json"),
+        "output": {
+            "num_classes": manifest.output.num_classes,
+            "labels": manifest.output.labels,
+        },
+        "evaluation_dataset": {
+            "split": eval_plan.provenance.split,
+            "count": eval_plan.provenance.sample_count,
+            "name": eval_plan.provenance.name,
+            "is_fallback_dataset": eval_plan.provenance.is_fallback_dataset,
+            "fallback_label": eval_plan.provenance.fallback_label,
+            "dataset_sha256": eval_plan.dataset_sha256,
+        },
+        "metrics": manifest.metrics,
+        "variants": [
+            {
+                "variant": rv.variant,
+                "mcu_deployable": rv.mcu_deployable,
+                "mcu_deployable_reason": rv.mcu_deployable_reason,
+                "is_fixture_artifact": rv.is_fixture_artifact,
+            }
+            for rv in resolved_variants
+        ],
+    }
+    return store.compute_stage_input_hash(
+        stage="evaluate",
+        model_id=manifest.id,
+        input_digests=stage_inputs,
+        manifest_subset=manifest_subset,
+        tool_versions=_build_locked_eval_tool_versions(lock),
+        seed=manifest.datasets.evaluation.seed,
+    )
+
+
+def _try_restore_cached_evaluate(
+    store: ArtifactStore,
+    *,
+    cached: dict[str, Any],
+    active_run_id: str,
+    stage_dir: Path,
+    tmp_dir: Path,
+) -> (
+    tuple[
+        EvaluationReport,
+        ArtifactDigest,
+        ArtifactDigest,
+        dict[str, str],
+        SourceExecutionDevice,
+    ]
+    | None
+):
+    """Restore verified CAS evaluation outputs, rewriting run_id & summary.md on cross-run hits."""
+    outputs_raw = cached.get("outputs")
+    tool_versions_raw = cached.get("tool_versions")
+    if not isinstance(outputs_raw, list) or not isinstance(tool_versions_raw, dict):
+        return None
+    by_name = {
+        entry["name"]: entry
+        for entry in outputs_raw
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }
+    if "evaluation_json" not in by_name or "evaluation_summary" not in by_name:
+        return None
+
+    eval_sha = str(by_name["evaluation_json"].get("sha256") or "")
+    summary_sha = str(by_name["evaluation_summary"].get("sha256") or "")
+    if len(eval_sha) != 64 or len(summary_sha) != 64:
+        return None
+
+    try:
+        eval_blob = store.cas_blob_path(eval_sha)
+        summary_blob = store.cas_blob_path(summary_sha)
+        if not eval_blob.is_file() or compute_sha256(eval_blob) != eval_sha:
+            return None
+        if not summary_blob.is_file() or compute_sha256(summary_blob) != summary_sha:
+            return None
+
+        cached_report = EvaluationReport.model_validate_json(
+            eval_blob.read_text(encoding="utf-8")
+        )
+        if cached_report.run_id == active_run_id:
+            report = cached_report
+            eval_digest = store.restore_cas_output(
+                eval_sha, "evaluation_json", stage_dir / "evaluation.json"
+            )
+            summary_digest = store.restore_cas_output(
+                summary_sha, "evaluation_summary", stage_dir / "summary.md"
+            )
+        else:
+            report = cached_report.model_copy(update={"run_id": active_run_id})
+            summary_text = format_evaluation_summary(report)
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            eval_tmp = tmp_dir / "evaluation.json.tmp"
+            summary_tmp = tmp_dir / "summary.md.tmp"
+            atomic_write_json(eval_tmp, report.model_dump(mode="json"))
+            atomic_write_text(summary_tmp, summary_text)
+            eval_digest = store.store_stage_output(
+                eval_tmp, "evaluation_json", stage_dir / "evaluation.json"
+            )
+            summary_digest = store.store_stage_output(
+                summary_tmp, "evaluation_summary", stage_dir / "summary.md"
+            )
+
+        restored_versions = {str(k): str(v) for k, v in tool_versions_raw.items()}
+        restored_versions.setdefault("edgeforge_core", CORE_VERSION)
+        restored_versions.setdefault("python", platform.python_version())
+        raw_src_dev = str(cached.get("source_execution_device") or "cpu")
+        src_device: SourceExecutionDevice = "cuda" if raw_src_dev == "cuda" else "cpu"
+        return report, eval_digest, summary_digest, restored_versions, src_device
+    except (OSError, ValidationError, ValueError, KeyError):
+        return None
+
+
 def _persist_failed_stage(stage_dir: Path, err: StructuredError) -> None:
     stage_dir.mkdir(parents=True, exist_ok=True)
     log_path = stage_dir / "stage.log"
@@ -390,7 +537,6 @@ def run_evaluate_stage(
     torch_python: str | None = None,
 ) -> EvaluateCliEnvelope:
     """Evaluate all available precision variants of a classification model."""
-    _ = force
     if run_id is not None and not re.match(SAFE_ID_PATTERN, run_id):
         return EvaluateCliEnvelope(
             ok=False,
@@ -438,6 +584,9 @@ def run_evaluate_stage(
 
         lock = load_toolchain_lock(toolchain_lock_path)
         git_info = detect_git_provenance(ws_root)
+        if run_id is not None and (art_root / manifest.id / run_id).is_dir():
+            stage_dir = store.stage_dir(manifest.id, run_id, "evaluate")
+
         weights_path = _resolve_weights_path(manifest, ws_root)
 
         active_run_id, resolved_variants = _resolve_run_variants(
@@ -449,14 +598,112 @@ def run_evaluate_stage(
 
         stage_dir = store.stage_dir(manifest.id, active_run_id, "evaluate")
         tmp_dir = art_root / manifest.id / active_run_id / ".tmp_evaluate"
-        tmp_dir.mkdir(parents=True, exist_ok=True)
 
-        eval_data = prepare_evaluation_dataset(
+        manifest_digest = ArtifactDigest(
+            name="zoo_manifest",
+            path_rel=store.relative_path(manifest_path),
+            sha256=compute_sha256(manifest_path),
+            size_bytes=manifest_path.stat().st_size,
+        )
+        weights_digest = ArtifactDigest(
+            name="source_weights",
+            path_rel=store.relative_path(weights_path),
+            sha256=compute_sha256(weights_path),
+            size_bytes=weights_path.stat().st_size,
+        )
+        stage_inputs = [manifest_digest, weights_digest, *(rv.digest for rv in resolved_variants)]
+
+        eval_plan = select_evaluation_dataset(manifest)
+        effective_workers = resolve_effective_workers(
+            workers, eval_plan.provenance.sample_count
+        )
+        stage_input_hash = _compute_evaluate_stage_input_hash(
+            store,
+            manifest=manifest,
+            stage_inputs=stage_inputs,
+            eval_plan=eval_plan,
+            resolved_variants=resolved_variants,
+            lock=lock,
+        )
+
+        if not force:
+            cached_entry = store.lookup_stage_cache(stage_input_hash)
+            if cached_entry is not None:
+                restored = _try_restore_cached_evaluate(
+                    store,
+                    cached=cached_entry,
+                    active_run_id=active_run_id,
+                    stage_dir=stage_dir,
+                    tmp_dir=tmp_dir,
+                )
+                if restored is not None:
+                    (
+                        cached_report,
+                        eval_digest,
+                        summary_digest,
+                        cached_versions,
+                        cached_src_device,
+                    ) = restored
+                    stage_outputs = [eval_digest, summary_digest]
+                    _emit_progress(
+                        progress,
+                        f"[evaluate] cache hit ({stage_input_hash[:12]}): "
+                        "restored cached evaluation",
+                    )
+                    prior_found = _find_latest_stage_manifest(art_root, manifest.id, "evaluate")
+                    rerun_cmp = compute_rerun_comparison(
+                        stage_outputs, prior_found[1] if prior_found else None
+                    )
+                    duration_sec = round(max(0.0, time.monotonic() - t_stage_start), 4)
+                    cached_manifest = RunStageManifest(
+                        schema_version="1.3.0",
+                        model_id=manifest.id,
+                        run_id=active_run_id,
+                        stage="evaluate",
+                        inputs=stage_inputs,
+                        outputs=stage_outputs,
+                        tool_versions=cached_versions,
+                        parameters={
+                            "execution_device": "cpu",
+                            "source_execution_device": cached_src_device,
+                            "workers": effective_workers,
+                            "dataset_name": eval_plan.provenance.name,
+                            "dataset_split": eval_plan.provenance.split,
+                            "dataset_sha256": eval_plan.dataset_sha256,
+                            "is_fallback_dataset": eval_plan.provenance.is_fallback_dataset,
+                            "variants": [rv.variant for rv in resolved_variants],
+                            "stage_input_hash": stage_input_hash,
+                            "cache_hit": True,
+                        },
+                        seed=manifest.datasets.evaluation.seed,
+                        git=git_info,
+                        timestamp_utc=utc_now_iso(),
+                        duration_sec=duration_sec,
+                        rerun_comparison=rerun_cmp,
+                    )
+                    atomic_write_json(
+                        stage_dir / "manifest.json", cached_manifest.model_dump(mode="json")
+                    )
+                    (stage_dir / "error.json").unlink(missing_ok=True)
+                    ArtifactStore.cleanup_scratch_dir(tmp_dir)
+                    return EvaluateCliEnvelope(
+                        schema_version="1.3.0",
+                        command="evaluate",
+                        ok=True,
+                        data=EvaluateCliData(
+                            evaluation_path_rel=eval_digest.path_rel,
+                            evaluation=cached_report,
+                            summary_path_rel=summary_digest.path_rel,
+                            manifest=cached_manifest,
+                        ),
+                        error=None,
+                    )
+
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        eval_data = preprocess_evaluation_dataset(
+            eval_plan,
             manifest,
             dest_npy_path=tmp_dir / "eval_samples_nhwc.npy",
-        )
-        effective_workers = resolve_effective_workers(
-            workers, eval_data.provenance.sample_count
         )
 
         # Baseline 1: source-framework FP32 in isolated torch-export subprocess
@@ -584,20 +831,6 @@ def run_evaluate_stage(
         )
         stage_outputs = [eval_digest, summary_digest]
 
-        manifest_digest = ArtifactDigest(
-            name="zoo_manifest",
-            path_rel=store.relative_path(manifest_path),
-            sha256=compute_sha256(manifest_path),
-            size_bytes=manifest_path.stat().st_size,
-        )
-        weights_digest = ArtifactDigest(
-            name="source_weights",
-            path_rel=store.relative_path(weights_path),
-            sha256=compute_sha256(weights_path),
-            size_bytes=weights_path.stat().st_size,
-        )
-        stage_inputs = [manifest_digest, weights_digest, *(rv.digest for rv in resolved_variants)]
-
         raw_worker_versions = src_event.payload.get("tool_versions") or {}
         tool_versions: dict[str, str] = {
             "edgeforge_core": CORE_VERSION,
@@ -605,10 +838,20 @@ def run_evaluate_stage(
             "ai-edge-litert": lock.environments["core"].packages.get("ai-edge-litert", "unknown"),
             **{str(k): str(v) for k, v in raw_worker_versions.items()},
         }
-
-        prior_found = _find_latest_stage_manifest(
-            art_root, manifest.id, "evaluate", exclude_run_id=active_run_id
+        store.save_stage_cache(
+            stage_input_hash,
+            {
+                "schema_version": "1.3.0",
+                "stage": "evaluate",
+                "model_id": manifest.id,
+                "stage_input_hash": stage_input_hash,
+                "source_execution_device": src_device,
+                "outputs": [item.model_dump(mode="json") for item in stage_outputs],
+                "tool_versions": tool_versions,
+            },
         )
+
+        prior_found = _find_latest_stage_manifest(art_root, manifest.id, "evaluate")
         rerun_cmp = compute_rerun_comparison(
             stage_outputs, prior_found[1] if prior_found else None
         )
@@ -631,6 +874,7 @@ def run_evaluate_stage(
                 "dataset_sha256": eval_data.dataset_sha256,
                 "is_fallback_dataset": eval_data.provenance.is_fallback_dataset,
                 "variants": [rv.variant for rv in resolved_variants],
+                "stage_input_hash": stage_input_hash,
                 "cache_hit": False,
             },
             seed=manifest.datasets.evaluation.seed,

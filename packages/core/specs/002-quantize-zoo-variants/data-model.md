@@ -21,7 +21,7 @@ Existing fields from `001-convert-zoo-fp32` remain unchanged. `QuantizationSpec`
 | `quantization.leak_policy` | `Literal["flag", "fail"]` | Optional; defaults to `"flag"` when omitted |
 | `quantization.correlation_min` | `float` | Optional; `-1.0 <= v <= 1.0`, finite; defaults to `0.90` when omitted |
 
-`datasets.calibration` and `datasets.evaluation` remain `DatasetSplit` (`path`, optional `split`, `count >= 1`, `seed >= 0`). Quantization runtime enforces `100 <= effective_calibration_count <= 300` (default `200` if overridden/unspecified) and byte/ID-level disjointness prior to launching any quantization worker.
+`datasets.calibration` and `datasets.evaluation` remain `DatasetSplit` (`path`, optional `split`, `count >= 1`, `seed >= 0`). Quantization runtime resolves `effective_calibration_count = calibration_count_override if calibration_count_override is not None else manifest.datasets.calibration.count` (curated manifests default to `200`), enforces `100 <= effective_calibration_count <= 300`, and verifies byte/ID-level disjointness prior to launching any quantization worker whenever `int8_full` or `int8_full_floatio` is requested.
 
 ### 1.2 `GoldenQuantizeVector` (`golden-vectors` v1.0.0)
 
@@ -129,8 +129,8 @@ Passed via `--request <path>` to `edgeforge_core.workers.tf_quantize_worker`:
 - `calibration_samples_npy_path`: `str | None` (required for `int8_full` and `int8_full_floatio`)
 - `sanity_samples_npy_path`: path to 16 canonical preprocessed `NHWC` `float32` samples
 - `output_artifact_path`: temp `.tflite` destination
-- `fp32_outputs_npy_path`: temp `.npy` for FP32 baseline outputs on sanity batch
-- `variant_outputs_npy_path`: temp `.npy` for dequantized variant outputs on sanity batch
+- `fp32_outputs_npy_path`: `str | None` (temp `.npy` for FP32 baseline outputs on sanity batch; `None` / skipped for `mode == "fp16"`, required for INT8 modes)
+- `variant_outputs_npy_path`: `str | None` (temp `.npy` for dequantized variant outputs on sanity batch; `None` / skipped for `mode == "fp16"`, required for INT8 modes)
 - `log_file_path`: path to stage log file
 
 ---
@@ -150,7 +150,7 @@ Passed via `--request <path>` to `edgeforge_core.workers.tf_quantize_worker`:
 | `mcu_deployable_reason` | `str` | Non-empty human-readable reason (e.g., `"all ops INT8"`, `"contains float ops: SOFTMAX"`) |
 | `io_type` | `Literal["int8", "uint8", "float32"]` | Effective I/O tensor dtype |
 | `float_ops_detected` | `list[str]` | Sorted offending float operator names (`[]` when pure integer) |
-| `correlation_sanity` | `dict[str, Any] \| None` | Summary `{metric, correlation, threshold_min, passed, disclaimer}` (`None` for `fp16` if skipped, populated for INT8 modes) |
+| `correlation_sanity` | `dict[str, Any] \| None` | Summary `{metric, correlation, threshold_min, passed, disclaimer}` (`None` for `fp16`, populated for all INT8 modes) |
 
 ### 3.2 `RunStageManifest` (`run-record` v1.2.0)
 
@@ -186,7 +186,7 @@ PREFLIGHT_2: RESOLVE_CONVERT_BASELINE (--run-id or latest convert run)
   └──(missing convert run / corrupted onnx or fp32.tflite)──────────────► StructuredError(stage="quantize") ──► FAILED
   │
   ▼
-PREFLIGHT_3: CALIBRATION_SETUP (when int8_full or int8_full_floatio requested)
+PREFLIGHT_3: CALIBRATION_SETUP (runs before ANY quantization mode starts whenever `int8_full` or `int8_full_floatio` is requested; manifest metadata disjointness already verified at PREFLIGHT_1)
   ├── Check 100 <= calibration_count <= 300
   ├── Verify calibration & evaluation datasets exist
   ├── Verify ZERO overlap by content SHA-256, canonical path & sample ID

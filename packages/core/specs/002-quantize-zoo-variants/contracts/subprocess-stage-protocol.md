@@ -61,8 +61,9 @@ The orchestrator inside the `core` environment invokes the isolated `tf-convert`
   - Ignored (always `float32`) for `fp16`, `int8_dynamic`, and `int8_full_floatio`.
   - Applied as `inference_input_type` and `inference_output_type` for `int8_full` (`"int8"`, `"uint8"`, or `"float32"`).
 - `fp32_outputs_npy_path` & `variant_outputs_npy_path`:
-  - Worker evaluates `fp32_tflite_path` (if `fp32_outputs_npy_path` is not already cached in the run scratch dir) and evaluates the produced quantized `.tflite` on CPU across `sanity_samples_npy_path`, dequantizing integer outputs via `(q - zero_point) * scale` into `float32` `.npy`.
-  - `core` performs all FlatBuffer structural/parameter/float-op checks (`tflite_flatbuffer.py`) and Pearson correlation gating (`quantize_math.py`) after the worker exits `0`.
+  - `null` for `mode == "fp16"` (sanity correlation gate applies to INT8 variants per `FR-010`, so `fp16` skips CPU sanity inference and emits `correlation_sanity: null`).
+  - For INT8 modes (`int8_dynamic`, `int8_full`, `int8_full_floatio`), worker evaluates `fp32_tflite_path` (if `fp32_outputs_npy_path` is not already cached in the run scratch dir) and evaluates the produced quantized `.tflite` on CPU across `sanity_samples_npy_path`, dequantizing integer outputs via `(q - zero_point) * scale` into `float32` `.npy`.
+  - `core` performs all FlatBuffer structural/parameter/float-op checks (`tflite_flatbuffer.py`) for every mode and Pearson correlation gating (`quantize_math.py`) for INT8 modes after the worker exits `0`.
 
 ---
 

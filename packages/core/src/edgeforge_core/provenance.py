@@ -10,9 +10,17 @@ import subprocess
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 SAFE_ID_PATTERN = r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
 SHA256_PATTERN = r"^[a-f0-9]{64}$"
@@ -22,11 +30,26 @@ GIT_SHA_PATTERN = r"^[a-f0-9]{7,40}$"
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TOOLCHAIN_LOCK_PATH = PACKAGE_ROOT / "toolchain.lock"
 
+QuantizeMode = Literal["fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
+QuantizeStageName = Literal[
+    "quantize_fp16",
+    "quantize_int8_dynamic",
+    "quantize_int8_full",
+    "quantize_int8_full_floatio",
+]
+VariantName = Literal["fp32", "fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
+IoType = Literal["int8", "uint8", "float32"]
+LeakPolicy = Literal["flag", "fail"]
+
 StageName = Literal[
     "source_to_onnx",
     "onnx_to_tflite_fp32",
     "convert",
     "quantize",
+    "quantize_fp16",
+    "quantize_int8_dynamic",
+    "quantize_int8_full",
+    "quantize_int8_full_floatio",
     "evaluate",
     "profile",
     "export",
@@ -144,12 +167,124 @@ class ParityReport(BaseModel):
         return self
 
 
+class CorrelationSanitySummary(BaseModel):
+    """Compact sanity-correlation summary embedded in variant records."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    metric: Literal["pearson_r"] = "pearson_r"
+    correlation: float = Field(ge=-1.0, le=1.0, allow_inf_nan=False)
+    threshold_min: float = Field(ge=-1.0, le=1.0, allow_inf_nan=False)
+    passed: bool
+    disclaimer: Literal["sanity_check_only_not_accuracy_claim"] = (
+        "sanity_check_only_not_accuracy_claim"
+    )
+
+
+class CorrelationSanityReport(BaseModel):
+    """Deterministic INT8-vs-FP32 output correlation sanity report (not an accuracy claim)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.0.0", pattern=SEMVER_PATTERN)
+    mode: QuantizeMode
+    disclaimer: Literal["sanity_check_only_not_accuracy_claim"] = (
+        "sanity_check_only_not_accuracy_claim"
+    )
+    seed: int = Field(ge=0)
+    sample_count: int = Field(default=16, ge=1)
+    metric: Literal["pearson_r"] = "pearson_r"
+    correlation: float = Field(ge=-1.0, le=1.0, allow_inf_nan=False)
+    threshold_min: float = Field(ge=-1.0, le=1.0, allow_inf_nan=False)
+    all_finite: bool
+    non_degenerate: bool
+    passed: bool
+
+    @model_validator(mode="after")
+    def _validate_sanity_invariants(self) -> CorrelationSanityReport:
+        expected_passed = (
+            self.all_finite and self.non_degenerate and self.correlation >= self.threshold_min
+        )
+        if self.passed != expected_passed:
+            raise ValueError(
+                f"CorrelationSanityReport.passed ({self.passed}) is inconsistent with "
+                f"sanity metrics (expected {expected_passed})"
+            )
+        return self
+
+    def to_summary(self) -> CorrelationSanitySummary:
+        """Convert full correlation report to compact variant record summary."""
+        return CorrelationSanitySummary(
+            metric=self.metric,
+            correlation=self.correlation,
+            threshold_min=self.threshold_min,
+            passed=self.passed,
+            disclaimer=self.disclaimer,
+        )
+
+
+class QuantizationCheckReport(BaseModel):
+    """TensorFlow-free FlatBuffer verification report emitted per quantized variant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.0.0", pattern=SEMVER_PATTERN)
+    mode: QuantizeMode
+    expected_io_dtype: IoType
+    actual_input_dtypes: list[str]
+    actual_output_dtypes: list[str]
+    io_dtype_valid: bool
+    quant_params_valid: bool
+    quant_param_violations: list[str]
+    float_ops_detected: list[str]
+    leak_policy: LeakPolicy
+    status: Literal["passed", "flagged", "failed"]
+    mcu_deployable: bool
+    mcu_deployable_reason: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_param_violations_consistency(self) -> QuantizationCheckReport:
+        if self.quant_params_valid and self.quant_param_violations:
+            raise ValueError(
+                "quant_param_violations must be empty when quant_params_valid is True"
+            )
+        if not self.quant_params_valid and not self.quant_param_violations:
+            raise ValueError(
+                "quant_param_violations must be non-empty when quant_params_valid is False"
+            )
+        return self
+
+
+class QuantizedVariantRecord(BaseModel):
+    """Per-variant quantization summary shared by run-record and core-facade v1.2.0."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    variant: VariantName
+    tflite_path_rel: str = Field(min_length=1)
+    model_sha256: str = Field(pattern=SHA256_PATTERN)
+    file_size_bytes: int = Field(ge=1)
+    compression_ratio: float = Field(gt=0.0, allow_inf_nan=False)
+    mcu_deployable: bool
+    mcu_deployable_reason: str = Field(min_length=1)
+    io_type: IoType
+    float_ops_detected: list[str] = Field(default_factory=list)
+    correlation_sanity: CorrelationSanitySummary | None = None
+
+    @field_validator("float_ops_detected")
+    @classmethod
+    def _validate_nonempty_op_names(cls, value: list[str]) -> list[str]:
+        if any(not op for op in value):
+            raise ValueError("float_ops_detected entries must be non-empty strings")
+        return value
+
+
 class RunStageManifest(BaseModel):
     """Stage provenance manifest conforming to contracts/run-record/schemas/manifest.schema.json."""
 
     model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
-    schema_version: str = Field(default="1.1.0", pattern=SEMVER_PATTERN)
+    schema_version: str = Field(default="1.2.0", pattern=SEMVER_PATTERN)
     model_id: str = Field(pattern=SAFE_ID_PATTERN)
     run_id: str = Field(pattern=SAFE_ID_PATTERN)
     stage: StageName
@@ -162,6 +297,17 @@ class RunStageManifest(BaseModel):
     timestamp_utc: str = Field(min_length=1)
     duration_sec: float = Field(ge=0.0)
     rerun_comparison: RerunComparison | None = None
+    variants: list[QuantizedVariantRecord] | None = Field(default=None, min_length=1)
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_variants(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if data.get("variants") is None:
+            data.pop("variants", None)
+        return data
 
 
 def utc_now_iso() -> str:

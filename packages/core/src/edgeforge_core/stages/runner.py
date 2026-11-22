@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from edgeforge_core.errors import (
     EdgeForgeConvertError,
@@ -18,24 +18,48 @@ from edgeforge_core.provenance import (
     PACKAGE_ROOT,
     SAFE_ID_PATTERN,
     SEMVER_PATTERN,
+    IoType,
+    LeakPolicy,
+    QuantizeMode,
+    QuantizeStageName,
 )
 from edgeforge_core.store import ArtifactStore, atomic_write_json, atomic_write_text
 
-WorkerStageName = Literal["source_to_onnx", "onnx_to_tflite_fp32"]
+ConvertWorkerStageName = Literal["source_to_onnx", "onnx_to_tflite_fp32"]
+WorkerStageName = Literal[
+    "source_to_onnx",
+    "onnx_to_tflite_fp32",
+    "quantize_fp16",
+    "quantize_int8_dynamic",
+    "quantize_int8_full",
+    "quantize_int8_full_floatio",
+]
 
 _WORKER_MODULES: dict[WorkerStageName, str] = {
     "source_to_onnx": "edgeforge_core.workers.torch_export_worker",
     "onnx_to_tflite_fp32": "edgeforge_core.workers.tf_convert_worker",
+    "quantize_fp16": "edgeforge_core.workers.tf_quantize_worker",
+    "quantize_int8_dynamic": "edgeforge_core.workers.tf_quantize_worker",
+    "quantize_int8_full": "edgeforge_core.workers.tf_quantize_worker",
+    "quantize_int8_full_floatio": "edgeforge_core.workers.tf_quantize_worker",
 }
 
 _ENV_VAR_OVERRIDES: dict[WorkerStageName, str] = {
     "source_to_onnx": "EDGEFORGE_TORCH_EXPORT_PYTHON",
     "onnx_to_tflite_fp32": "EDGEFORGE_TF_CONVERT_PYTHON",
+    "quantize_fp16": "EDGEFORGE_TF_CONVERT_PYTHON",
+    "quantize_int8_dynamic": "EDGEFORGE_TF_CONVERT_PYTHON",
+    "quantize_int8_full": "EDGEFORGE_TF_CONVERT_PYTHON",
+    "quantize_int8_full_floatio": "EDGEFORGE_TF_CONVERT_PYTHON",
 }
 
 _VENV_DIRS: dict[WorkerStageName, str] = {
     "source_to_onnx": "torch-export",
     "onnx_to_tflite_fp32": "tf-convert",
+    "quantize_fp16": "tf-convert",
+    "quantize_int8_dynamic": "tf-convert",
+    "quantize_int8_full": "tf-convert",
+    "quantize_int8_full_floatio": "tf-convert",
 }
 
 
@@ -45,7 +69,7 @@ class StageWorkerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
     schema_version: str = Field(default="1.0.0", pattern=SEMVER_PATTERN)
-    stage: WorkerStageName
+    stage: ConvertWorkerStageName
     model_id: str = Field(pattern=SAFE_ID_PATTERN)
     run_id: str = Field(pattern=SAFE_ID_PATTERN)
     seed: int = Field(ge=0)
@@ -63,6 +87,56 @@ class StageWorkerRequest(BaseModel):
     output_artifact_path: str = Field(min_length=1)
     parity_report_path: str = Field(min_length=1)
     log_file_path: str = Field(min_length=1)
+
+
+class QuantizeWorkerRequest(BaseModel):
+    """JSON request file passed to the isolated tf-convert quantization subprocess worker."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    schema_version: str = Field(default="1.0.0", pattern=SEMVER_PATTERN)
+    stage: QuantizeStageName
+    mode: QuantizeMode
+    model_id: str = Field(pattern=SAFE_ID_PATTERN)
+    run_id: str = Field(pattern=SAFE_ID_PATTERN)
+    seed: int = Field(ge=0)
+    entrypoint: str = Field(min_length=1)
+    input_shape_nhwc: list[int] = Field(min_length=4, max_length=4)
+    io_type: IoType
+    leak_policy: LeakPolicy = "flag"
+    input_onnx_path: str = Field(min_length=1)
+    fp32_tflite_path: str = Field(min_length=1)
+    calibration_samples_npy_path: str | None = None
+    sanity_samples_npy_path: str = Field(min_length=1)
+    output_artifact_path: str = Field(min_length=1)
+    fp32_outputs_npy_path: str | None = None
+    variant_outputs_npy_path: str | None = None
+    log_file_path: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_mode_stage_and_paths(self) -> QuantizeWorkerRequest:
+        expected_stage = f"quantize_{self.mode}"
+        if self.stage != expected_stage:
+            raise ValueError(
+                f"QuantizeWorkerRequest.stage ({self.stage!r}) must equal {expected_stage!r}"
+            )
+        if any(dim < 1 for dim in self.input_shape_nhwc):
+            raise ValueError("input_shape_nhwc dimensions must all be >= 1")
+        if (
+            self.mode in ("int8_full", "int8_full_floatio")
+            and not self.calibration_samples_npy_path
+        ):
+            raise ValueError(
+                f"calibration_samples_npy_path is required for full-integer mode {self.mode!r}"
+            )
+        if self.mode != "fp16" and (
+            not self.fp32_outputs_npy_path or not self.variant_outputs_npy_path
+        ):
+            raise ValueError(
+                "fp32_outputs_npy_path and variant_outputs_npy_path are required "
+                f"for INT8 mode {self.mode!r}"
+            )
+        return self
 
 
 class WorkerJsonLineEvent(BaseModel):
@@ -153,17 +227,21 @@ def _build_worker_env(seed: int) -> dict[str, str]:
     return env
 
 
-def run_stage_worker(
-    request: StageWorkerRequest,
-    request_json_path: Path,
+def _execute_worker_subprocess(
     *,
+    stage: WorkerStageName,
+    seed: int,
+    request_payload: dict[str, Any],
+    request_json_path: Path,
+    log_file_path: Path,
+    cleanup_paths: tuple[Path, ...],
     python_executable: str | None = None,
 ) -> WorkerJsonLineEvent:
-    """Execute a conversion worker subprocess via shell=False and parse JSON-lines stdout."""
-    atomic_write_json(request_json_path, request.model_dump(mode="json"))
+    """Execute an isolated stage worker via shell=False and parse JSON-lines stdout."""
+    atomic_write_json(request_json_path, request_payload)
 
-    python_exe = python_executable or resolve_worker_python(request.stage)
-    worker_module = _WORKER_MODULES[request.stage]
+    python_exe = python_executable or resolve_worker_python(stage)
+    worker_module = _WORKER_MODULES[stage]
     cmd = [
         python_exe,
         "-m",
@@ -172,8 +250,7 @@ def run_stage_worker(
         str(request_json_path),
     ]
 
-    env = _build_worker_env(request.seed)
-    log_path = Path(request.log_file_path)
+    env = _build_worker_env(seed)
 
     try:
         proc = subprocess.run(  # noqa: S603 - explicit arg list with shell=False
@@ -185,22 +262,23 @@ def run_stage_worker(
             check=False,
         )
     except OSError as exc:
-        ArtifactStore.cleanup_temp_files(
-            Path(request.output_artifact_path),
-            Path(request.parity_report_path),
-        )
-        atomic_write_text(log_path, f"{type(exc).__name__}: {exc}\n")
+        ArtifactStore.cleanup_temp_files(*cleanup_paths)
+        atomic_write_text(log_file_path, f"{type(exc).__name__}: {exc}\n")
         raise EdgeForgeConvertError(
             build_stage_failure_error(
-                stage=request.stage,
-                message=f"Failed launching {request.stage} worker subprocess: {exc}",
+                stage=stage,
+                message=f"Failed launching {stage} worker subprocess: {exc}",
                 raw_log=str(exc),
                 remediation="Verify worker Python executable path and toolchain environment.",
             )
         ) from exc
 
     events, non_json_lines = _parse_worker_stdout(proc.stdout)
-    file_log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.is_file() else ""
+    file_log = (
+        log_file_path.read_text(encoding="utf-8", errors="replace")
+        if log_file_path.is_file()
+        else ""
+    )
     stray_stdout = "\n".join(non_json_lines).strip()
     combined_log = "\n".join(
         part for part in (file_log.strip(), proc.stderr.strip(), stray_stdout) if part
@@ -209,16 +287,13 @@ def run_stage_worker(
     if (
         proc.stderr.strip()
         or stray_stdout
-        or (not log_path.is_file() and (proc.returncode != 0 or error_event is not None))
+        or (not log_file_path.is_file() and (proc.returncode != 0 or error_event is not None))
     ):
         persisted_log = combined_log + "\n" if combined_log else "(no converter log output)\n"
-        atomic_write_text(log_path, persisted_log)
+        atomic_write_text(log_file_path, persisted_log)
 
     if error_event is not None:
-        ArtifactStore.cleanup_temp_files(
-            Path(request.output_artifact_path),
-            Path(request.parity_report_path),
-        )
+        ArtifactStore.cleanup_temp_files(*cleanup_paths)
         payload = error_event.payload
         event_excerpt = str(payload.get("log_excerpt") or "").strip()
         if event_excerpt and event_excerpt not in combined_log:
@@ -229,15 +304,12 @@ def run_stage_worker(
         op_name = op_name_raw if isinstance(op_name_raw, str) and op_name_raw else None
         remediation = str(
             payload.get("remediation")
-            or (
-                f"Inspect {request.stage} stage logs and resolve "
-                "unsupported operator or parity drift."
-            )
+            or f"Inspect {stage} stage logs and resolve unsupported operator or numerical failure."
         )
         raise EdgeForgeConvertError(
             build_stage_failure_error(
-                stage=request.stage,
-                message=str(payload.get("message") or f"{request.stage} stage failed."),
+                stage=stage,
+                message=str(payload.get("message") or f"{stage} stage failed."),
                 raw_log=raw_excerpt,
                 op_name_if_known=op_name,
                 remediation=remediation,
@@ -246,34 +318,28 @@ def run_stage_worker(
 
     result_event = next((e for e in reversed(events) if e.event == "result"), None)
     if proc.returncode != 0 or result_event is None:
-        ArtifactStore.cleanup_temp_files(
-            Path(request.output_artifact_path),
-            Path(request.parity_report_path),
-        )
+        ArtifactStore.cleanup_temp_files(*cleanup_paths)
         raise EdgeForgeConvertError(
             build_stage_failure_error(
-                stage=request.stage,
+                stage=stage,
                 message=(
-                    f"{request.stage} worker exited with status {proc.returncode} "
+                    f"{stage} worker exited with status {proc.returncode} "
                     "without emitting a structured result."
                 ),
                 raw_log=combined_log,
                 remediation=(
-                    f"Inspect full worker log at {request.log_file_path} and verify "
-                    f"{request.stage} dependencies in toolchain.lock."
+                    f"Inspect full worker log at {log_file_path} and verify "
+                    f"{stage} dependencies in toolchain.lock."
                 ),
             )
         )
 
     if non_json_lines:
-        ArtifactStore.cleanup_temp_files(
-            Path(request.output_artifact_path),
-            Path(request.parity_report_path),
-        )
+        ArtifactStore.cleanup_temp_files(*cleanup_paths)
         raise EdgeForgeConvertError(
             build_stage_failure_error(
-                stage=request.stage,
-                message=f"{request.stage} worker emitted unstructured non-JSON output on stdout.",
+                stage=stage,
+                message=f"{stage} worker emitted unstructured non-JSON output on stdout.",
                 raw_log=combined_log,
                 remediation=(
                     "Redirect framework stdout/stderr logs to stage.log so worker stdout "
@@ -283,3 +349,42 @@ def run_stage_worker(
         )
 
     return result_event
+
+
+def run_stage_worker(
+    request: StageWorkerRequest,
+    request_json_path: Path,
+    *,
+    python_executable: str | None = None,
+) -> WorkerJsonLineEvent:
+    """Execute a conversion worker subprocess via shell=False and parse JSON-lines stdout."""
+    return _execute_worker_subprocess(
+        stage=request.stage,
+        seed=request.seed,
+        request_payload=request.model_dump(mode="json"),
+        request_json_path=request_json_path,
+        log_file_path=Path(request.log_file_path),
+        cleanup_paths=(Path(request.output_artifact_path), Path(request.parity_report_path)),
+        python_executable=python_executable,
+    )
+
+
+def run_quantize_worker(
+    request: QuantizeWorkerRequest,
+    request_json_path: Path,
+    *,
+    python_executable: str | None = None,
+) -> WorkerJsonLineEvent:
+    """Execute a quantization worker subprocess via shell=False and parse JSON-lines stdout."""
+    cleanup: list[Path] = [Path(request.output_artifact_path)]
+    if request.variant_outputs_npy_path:
+        cleanup.append(Path(request.variant_outputs_npy_path))
+    return _execute_worker_subprocess(
+        stage=request.stage,
+        seed=request.seed,
+        request_payload=request.model_dump(mode="json"),
+        request_json_path=request_json_path,
+        log_file_path=Path(request.log_file_path),
+        cleanup_paths=tuple(cleanup),
+        python_executable=python_executable,
+    )

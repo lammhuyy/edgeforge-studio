@@ -126,20 +126,26 @@ class DatasetsSpec(BaseModel):
         return self
 
 
+QuantizeManifestMode = Literal["fp32", "fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
+LeakPolicy = Literal["flag", "fail"]
+
+
 class QuantizationSpec(BaseModel):
-    """Quantization target modes and I/O types."""
+    """Quantization target modes, I/O types, leak policy, and correlation sanity threshold."""
 
     model_config = ConfigDict(extra="forbid")
 
-    default_modes: list[Literal["fp32", "fp16", "int8_dynamic", "int8_full"]] = Field(min_length=1)
+    default_modes: list[QuantizeManifestMode] = Field(min_length=1)
     io_type: Literal["int8", "uint8", "float32"]
+    leak_policy: LeakPolicy = "flag"
+    correlation_min: float = Field(default=0.90, ge=-1.0, le=1.0, allow_inf_nan=False)
 
     @field_validator("default_modes")
     @classmethod
     def _validate_unique_modes(
         cls,
-        value: list[Literal["fp32", "fp16", "int8_dynamic", "int8_full"]],
-    ) -> list[Literal["fp32", "fp16", "int8_dynamic", "int8_full"]]:
+        value: list[QuantizeManifestMode],
+    ) -> list[QuantizeManifestMode]:
         if len(set(value)) != len(value):
             raise ValueError("quantization.default_modes entries must be unique")
         return value

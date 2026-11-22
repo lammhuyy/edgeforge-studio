@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 import json
-import os
 import platform
 import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
 from edgeforge_core import __version__ as CORE_VERSION
-from edgeforge_core.calibration import _load_sample_hwc
 from edgeforge_core.errors import (
     EdgeForgeConvertError,
     EvaluateCliData,
@@ -24,19 +21,18 @@ from edgeforge_core.errors import (
     StructuredError,
     build_stage_failure_error,
 )
+from edgeforge_core.eval_dataset import prepare_evaluation_dataset
 from edgeforge_core.eval_metrics import (
     compute_accuracy_loss,
     compute_classification_metrics,
     format_evaluation_summary,
 )
 from edgeforge_core.manifest import ZooModelManifest, load_zoo_model_by_id
-from edgeforge_core.preprocess import preprocess_image_array
 from edgeforge_core.provenance import (
     PACKAGE_ROOT,
     SAFE_ID_PATTERN,
     ArtifactDigest,
     ConversionLossRecord,
-    DatasetProvenance,
     EvaluationReport,
     QuantizationLossRecord,
     RunStageManifest,
@@ -53,7 +49,6 @@ from edgeforge_core.store import (
     ArtifactStore,
     atomic_write_json,
     atomic_write_text,
-    compute_bytes_sha256,
     compute_sha256,
 )
 from edgeforge_core.zoo.entrypoints import eval_tiny_cnn_nhwc, load_tiny_cnn_weights
@@ -83,15 +78,6 @@ class _ResolvedVariantArtifact:
     digest: ArtifactDigest
     mcu_deployable: bool
     mcu_deployable_reason: str
-
-
-@dataclass(frozen=True)
-class _PreparedEvalData:
-    samples_npy_path: Path
-    samples_nhwc: NDArray[np.float32]
-    labels: NDArray[np.int64]
-    provenance: DatasetProvenance
-    dataset_sha256: str
 
 
 def _parse_manifest_timestamp(manifest_file: Path) -> datetime:
@@ -323,182 +309,6 @@ def _resolve_run_variants(
     return active_run_id, ordered
 
 
-def _save_npy_atomic(path: Path, arr: NDArray[np.float32]) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    try:
-        with tmp_path.open("wb") as fh:
-            np.save(fh, np.asarray(arr, dtype=np.float32), allow_pickle=False)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_path, path)
-    except BaseException:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-        raise
-    return path
-
-
-def _prepare_eval_inputs_basic(
-    manifest: ZooModelManifest,
-    *,
-    dest_npy_path: Path,
-) -> _PreparedEvalData:
-    """Load labeled evaluation samples from manifest split via single preprocessing path."""
-    eval_spec = manifest.datasets.evaluation
-    base_dir = Path(eval_spec.path).resolve()
-    split_dir = (base_dir / eval_spec.split).resolve() if eval_spec.split else base_dir
-    if not split_dir.is_dir():
-        raise EdgeForgeConvertError(
-            build_stage_failure_error(
-                stage="evaluate",
-                message=f"Evaluation dataset directory not found: {split_dir}",
-                remediation=(
-                    "Provide a local labeled evaluation dataset per data/README.md "
-                    "and data/scripts/ (never commit datasets to git)."
-                ),
-            )
-        )
-
-    index_path = split_dir / "samples.json"
-    if not index_path.is_file():
-        raise EdgeForgeConvertError(
-            build_stage_failure_error(
-                stage="evaluate",
-                message=f"Evaluation dataset index samples.json not found in {split_dir}.",
-                remediation=(
-                    "Prepare a labeled samples.json or ImageFolder split per data/README.md."
-                ),
-            )
-        )
-
-    raw_entries = json.loads(index_path.read_text(encoding="utf-8"))
-    if not isinstance(raw_entries, list):
-        raise EdgeForgeConvertError(
-            build_stage_failure_error(
-                stage="evaluate",
-                message=f"Invalid evaluation samples.json in {split_dir}: expected JSON list.",
-                remediation="Format samples.json as a list of {sample_id, path, label} objects.",
-            )
-        )
-
-    label_to_idx = {name: idx for idx, name in enumerate(manifest.output.labels)}
-    records: list[tuple[str, Path, str, int]] = []
-    for entry in raw_entries:
-        if not isinstance(entry, dict):
-            continue
-        sid = str(entry.get("sample_id") or "").strip()
-        rel = str(entry.get("path") or "").strip()
-        raw_label = entry.get("label")
-        if not sid or not rel or raw_label is None:
-            continue
-        sample_path = (split_dir / rel).resolve()
-        if not sample_path.is_relative_to(split_dir) or not sample_path.is_file():
-            raise EdgeForgeConvertError(
-                build_stage_failure_error(
-                    stage="evaluate",
-                    message=f"Invalid or missing evaluation sample path {rel!r} for {sid!r}.",
-                    remediation="Ensure samples.json references valid relative files inside split.",
-                )
-            )
-        if isinstance(raw_label, int) and not isinstance(raw_label, bool):
-            label_idx = raw_label
-        elif isinstance(raw_label, str) and raw_label in label_to_idx:
-            label_idx = label_to_idx[raw_label]
-        else:
-            raise EdgeForgeConvertError(
-                build_stage_failure_error(
-                    stage="evaluate",
-                    message=f"Unrecognized label {raw_label!r} for sample {sid!r}.",
-                    remediation=(
-                        "Use integer class indices or names matching manifest output.labels."
-                    ),
-                )
-            )
-        records.append((sid, sample_path, compute_sha256(sample_path), label_idx))
-
-    records.sort(key=lambda r: (r[0], str(r[1])))
-    if len(records) < eval_spec.count:
-        raise EdgeForgeConvertError(
-            build_stage_failure_error(
-                stage="evaluate",
-                message=(
-                    f"Evaluation split {split_dir} has {len(records)} labeled samples, "
-                    f"fewer than manifest datasets.evaluation.count={eval_spec.count}."
-                ),
-                remediation="Provide enough labeled evaluation samples per data/README.md.",
-            )
-        )
-
-    rng = np.random.default_rng(eval_spec.seed)
-    chosen_indices = rng.choice(len(records), size=eval_spec.count, replace=False)
-    selected = [records[int(idx)] for idx in chosen_indices]
-
-    _, target_h, target_w, _ = manifest.input.shape
-    color_order = manifest.preprocess.color_order
-    default_order: Literal["RGB", "BGR", "GRAY"] = "RGB" if color_order == "NONE" else color_order
-
-    processed: list[NDArray[np.float32]] = []
-    labels_list: list[int] = []
-    for _, sample_path, _, label_idx in selected:
-        hwc_arr, actual_order = _load_sample_hwc(sample_path, default_color_order=default_order)
-        processed.append(
-            preprocess_image_array(
-                hwc_arr,
-                src_color_order=actual_order,
-                preprocess=manifest.preprocess,
-                target_height=target_h,
-                target_width=target_w,
-            )[0]
-        )
-        labels_list.append(label_idx)
-
-    samples_nhwc = np.stack(processed, axis=0).astype(np.float32)
-    labels_arr = np.asarray(labels_list, dtype=np.int64)
-    _save_npy_atomic(dest_npy_path, samples_nhwc)
-
-    canonical_digest_payload = [
-        {"sample_id": sid, "content_sha256": sha, "label": lbl}
-        for sid, _, sha, lbl in sorted(selected, key=lambda r: (r[0], r[2]))
-    ]
-    dataset_sha256 = compute_bytes_sha256(
-        json.dumps(canonical_digest_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    )
-
-    meta_path = base_dir / "dataset_meta.json"
-    ds_name = base_dir.name or "evaluation_dataset"
-    is_fallback = True
-    fallback_label: str | None = f"Fallback dataset: {ds_name} (non-ImageNet-1k / synthetic)"
-    if meta_path.is_file():
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        if isinstance(meta, dict):
-            ds_name = str(meta.get("name") or ds_name)
-            is_fallback = bool(meta.get("is_fallback_dataset", True))
-            raw_fb = meta.get("fallback_label")
-            fallback_label = (
-                str(raw_fb)
-                if is_fallback and isinstance(raw_fb, str) and raw_fb.strip()
-                else (fallback_label if is_fallback else None)
-            )
-
-    provenance = DatasetProvenance(
-        name=ds_name,
-        split=eval_spec.split or "eval",
-        sample_count=len(selected),
-        is_fallback_dataset=is_fallback,
-        fallback_label=fallback_label,
-        seed=eval_spec.seed,
-        dataset_sha256=dataset_sha256,
-    )
-    return _PreparedEvalData(
-        samples_npy_path=dest_npy_path,
-        samples_nhwc=samples_nhwc,
-        labels=labels_arr,
-        provenance=provenance,
-        dataset_sha256=dataset_sha256,
-    )
-
-
 def _evaluate_tflite_variant_fixture_cpu(
     *,
     variant: VariantName,
@@ -628,7 +438,7 @@ def run_evaluate_stage(
         tmp_dir = art_root / manifest.id / active_run_id / ".tmp_evaluate"
         tmp_dir.mkdir(parents=True, exist_ok=True)
 
-        eval_data = _prepare_eval_inputs_basic(
+        eval_data = prepare_evaluation_dataset(
             manifest,
             dest_npy_path=tmp_dir / "eval_samples_nhwc.npy",
         )

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import platform
 import re
+import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,7 +53,11 @@ from edgeforge_core.store import (
     atomic_write_text,
     compute_sha256,
 )
-from edgeforge_core.zoo.entrypoints import eval_tiny_cnn_nhwc, load_tiny_cnn_weights
+from edgeforge_core.workers.litert_eval_worker import (
+    LitertFixtureContext,
+    evaluate_tflite_in_pool,
+    resolve_effective_workers,
+)
 
 CANONICAL_VARIANT_ORDER: tuple[VariantName, ...] = (
     "fp32",
@@ -78,6 +84,7 @@ class _ResolvedVariantArtifact:
     digest: ArtifactDigest
     mcu_deployable: bool
     mcu_deployable_reason: str
+    is_fixture_artifact: bool
 
 
 def _parse_manifest_timestamp(manifest_file: Path) -> datetime:
@@ -259,6 +266,7 @@ def _resolve_run_variants(
         )
 
     fp32_path = _verify_artifact_file(fp32_digest, workspace_root, model_id)
+    fp32_is_fixture = str(conv_manifest.tool_versions.get("tensorflow", "")).endswith("-fixture")
     resolved_by_variant: dict[VariantName, _ResolvedVariantArtifact] = {
         "fp32": _ResolvedVariantArtifact(
             variant="fp32",
@@ -266,6 +274,7 @@ def _resolve_run_variants(
             digest=fp32_digest,
             mcu_deployable=False,
             mcu_deployable_reason="FP32 baseline uses floating-point weights and activations",
+            is_fixture_artifact=fp32_is_fixture,
         )
     }
 
@@ -287,6 +296,7 @@ def _resolve_run_variants(
                 )
             ) from exc
 
+        q_is_fixture = str(quant_manifest.tool_versions.get("tensorflow", "")).endswith("-fixture")
         for q_var in quant_manifest.variants or []:
             if q_var.variant == "fp32":
                 continue
@@ -303,51 +313,54 @@ def _resolve_run_variants(
                 digest=v_digest,
                 mcu_deployable=q_var.mcu_deployable,
                 mcu_deployable_reason=q_var.mcu_deployable_reason,
+                is_fixture_artifact=q_is_fixture,
             )
 
     ordered = [resolved_by_variant[v] for v in CANONICAL_VARIANT_ORDER if v in resolved_by_variant]
     return active_run_id, ordered
 
 
-def _evaluate_tflite_variant_fixture_cpu(
+def _emit_progress(enabled: bool, message: str) -> None:
+    if not enabled:
+        return
+    sys.stderr.write(message.rstrip("\n") + "\n")
+    sys.stderr.flush()
+
+
+def _make_variant_progress_callback(
     *,
+    enabled: bool,
     variant: VariantName,
+    workers_count: int,
+) -> Callable[[int, int], None] | None:
+    if not enabled:
+        return None
+
+    def _on_progress(done: int, total: int) -> None:
+        pct = 100.0 * done / total if total > 0 else 100.0
+        _emit_progress(
+            True,
+            f"[evaluate] {variant} (CPU, {workers_count} workers): "
+            f"{done}/{total} samples ({pct:.1f}%)",
+        )
+
+    return _on_progress
+
+
+def _build_fixture_context_if_applicable(
+    rv: _ResolvedVariantArtifact,
+    *,
     manifest: ZooModelManifest,
     weights_path: Path,
-    samples_nhwc: NDArray[np.float32],
-) -> tuple[NDArray[np.float32], float]:
-    """Deterministic CPU fixture evaluator for tiny_cnn_nhwc_test prior to LiteRT worker wiring."""
+) -> LitertFixtureContext | None:
     entrypoint_name = manifest.source.entrypoint.split(":")[-1]
-    if entrypoint_name not in _KNOWN_TINY_ENTRYPOINTS:
-        raise EdgeForgeConvertError(
-            build_stage_failure_error(
-                stage="evaluate",
-                message=(
-                    f"CPU LiteRT worker is required to evaluate non-fixture model "
-                    f"{manifest.id!r} ({variant})."
-                ),
-                remediation=(
-                    "Install ai-edge-litert in core and wire workers/litert_eval_worker.py."
-                ),
-            )
+    if rv.is_fixture_artifact and entrypoint_name in _KNOWN_TINY_ENTRYPOINTS:
+        return LitertFixtureContext(
+            variant=rv.variant,
+            weights_path=str(weights_path),
+            entrypoint=manifest.source.entrypoint,
         )
-    t0 = time.monotonic()
-    weights = load_tiny_cnn_weights(weights_path)
-    n, h, w, c = (int(d) for d in samples_nhwc.shape)
-    out_shape, flat_logits = eval_tiny_cnn_nhwc(
-        (n, h, w, c),
-        samples_nhwc.reshape(-1).tolist(),
-        weights,
-    )
-    logits = np.asarray(flat_logits, dtype=np.float32).reshape(out_shape)
-    if variant == "fp16":
-        logits = logits.astype(np.float16).astype(np.float32)
-    elif variant in ("int8_dynamic", "int8_full", "int8_full_floatio"):
-        max_abs = float(np.max(np.abs(logits))) if logits.size else 1.0
-        scale = max(max_abs / 127.0, 1e-6)
-        logits = (np.clip(np.rint(logits / scale), -128, 127) * scale).astype(np.float32)
-    wall_sec = round(max(0.0, time.monotonic() - t0), 4)
-    return logits, wall_sec
+    return None
 
 
 def _persist_failed_stage(stage_dir: Path, err: StructuredError) -> None:
@@ -377,7 +390,7 @@ def run_evaluate_stage(
     torch_python: str | None = None,
 ) -> EvaluateCliEnvelope:
     """Evaluate all available precision variants of a classification model."""
-    _ = (force, progress)
+    _ = force
     if run_id is not None and not re.match(SAFE_ID_PATTERN, run_id):
         return EvaluateCliEnvelope(
             ok=False,
@@ -442,8 +455,16 @@ def run_evaluate_stage(
             manifest,
             dest_npy_path=tmp_dir / "eval_samples_nhwc.npy",
         )
+        effective_workers = resolve_effective_workers(
+            workers, eval_data.provenance.sample_count
+        )
 
         # Baseline 1: source-framework FP32 in isolated torch-export subprocess
+        _emit_progress(
+            progress,
+            f"[evaluate] source FP32 ({manifest.source.framework}): "
+            f"evaluating {eval_data.provenance.sample_count} samples...",
+        )
         src_logits_path = tmp_dir / "source_fp32_logits.npy"
         src_req = TorchEvalWorkerRequest(
             model_id=manifest.id,
@@ -468,17 +489,30 @@ def run_evaluate_stage(
         raw_src_device = str(src_event.payload.get("source_execution_device") or "cpu")
         src_device: SourceExecutionDevice = "cuda" if raw_src_device == "cuda" else "cpu"
         src_wall_sec = round(max(0.0, float(src_event.payload.get("eval_wall_time_sec", 0.0))), 4)
+        _emit_progress(
+            progress,
+            f"[evaluate] source FP32 ({src_device}): done in {src_wall_sec:.2f}s",
+        )
 
-        # Baseline 2 + quantized variants: CPU-only TFLite evaluation
+        # Baseline 2 + quantized variants: CPU-only LiteRT ProcessPoolExecutor evaluation
         fp32_resolved = resolved_variants[0]
         fp32_size_bytes = fp32_resolved.digest.size_bytes
         variant_results_raw: list[tuple[_ResolvedVariantArtifact, NDArray[np.float32], float]] = []
         for rv in resolved_variants:
-            v_logits, v_wall = _evaluate_tflite_variant_fixture_cpu(
+            fixture_ctx = _build_fixture_context_if_applicable(
+                rv, manifest=manifest, weights_path=weights_path
+            )
+            progress_cb = _make_variant_progress_callback(
+                enabled=progress,
                 variant=rv.variant,
-                manifest=manifest,
-                weights_path=weights_path,
-                samples_nhwc=eval_data.samples_nhwc,
+                workers_count=effective_workers,
+            )
+            v_logits, v_wall, _ = evaluate_tflite_in_pool(
+                rv.path,
+                eval_data.samples_nhwc,
+                workers=effective_workers,
+                fixture_context=fixture_ctx,
+                progress_callback=progress_cb,
             )
             variant_results_raw.append((rv, v_logits, v_wall))
 
@@ -579,7 +613,6 @@ def run_evaluate_stage(
             stage_outputs, prior_found[1] if prior_found else None
         )
         duration_sec = round(max(0.0, time.monotonic() - t_stage_start), 4)
-        effective_workers = workers if workers is not None else 1
 
         stage_manifest = RunStageManifest(
             schema_version="1.3.0",

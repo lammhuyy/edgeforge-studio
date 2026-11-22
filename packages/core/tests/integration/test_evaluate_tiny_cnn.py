@@ -144,3 +144,138 @@ def test_tiny_cnn_evaluate_all_variants_human_and_json(
     assert "Conversion Loss" in h_out
     for name in ("fp32", "fp16", "int8_dynamic", "int8_full"):
         assert name in h_out
+
+
+def test_tiny_cnn_evaluate_workers_determinism_cpu_only_and_progress(
+    tiny_cnn_evaluate_env: TinyCnnEvaluateWorkspace,
+    contracts_registry: Registry[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify bit-identical metrics across --workers 1 vs 2, CPU-only reporting, and progress."""
+    ws = tiny_cnn_evaluate_env.base
+    run_id = "run_eval_workers_002"
+    monkeypatch.setenv("EDGEFORGE_TORCH_EXPORT_PYTHON", sys.executable)
+    monkeypatch.setenv("EDGEFORGE_TF_CONVERT_PYTHON", sys.executable)
+
+    conv = run_convert_stage(
+        ws.model_id,
+        run_id=run_id,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+        tf_python=sys.executable,
+    )
+    assert conv.ok is True, conv.error
+
+    quant = run_quantize_stage(
+        ws.model_id,
+        modes=["fp16", "int8_dynamic", "int8_full"],
+        run_id=run_id,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        tf_python=sys.executable,
+    )
+    assert quant.ok is True, quant.error
+
+    envelopes: dict[int, dict[str, Any]] = {}
+    for w_count in (1, 2):
+        code, stdout, stderr = invoke_cli(
+            [
+                "evaluate",
+                ws.model_id,
+                "--run",
+                run_id,
+                "--workers",
+                str(w_count),
+                "--force",
+                "--zoo-dir",
+                str(ws.zoo_dir),
+                "--artifacts-dir",
+                str(ws.artifacts_dir),
+                "--workspace-dir",
+                str(ws.workspace_root),
+                "--json",
+            ]
+        )
+        assert code == 0, stderr
+        assert stderr == ""
+        env = json.loads(stdout)
+        validate_against_contract_schema(
+            env,
+            "core-facade/schemas/cli-evaluate.schema.json",
+            contracts_registry,
+        )
+        validate_against_contract_schema(
+            env["data"]["evaluation"],
+            "run-record/schemas/evaluation.schema.json",
+            contracts_registry,
+        )
+        assert env["data"]["manifest"]["parameters"]["workers"] == w_count
+        assert env["data"]["evaluation"]["execution_device"] == "cpu"
+        envelopes[w_count] = env
+
+    ev1 = envelopes[1]["data"]["evaluation"]
+    ev2 = envelopes[2]["data"]["evaluation"]
+    for field in (
+        "source_framework",
+        "metric_name",
+        "source_fp32_value",
+        "tflite_fp32_value",
+        "absolute_drop_pp",
+        "relative_drop_pct",
+        "source_execution_device",
+        "source_metrics",
+    ):
+        assert ev1["conversion_loss"][field] == ev2["conversion_loss"][field]
+    assert ev1["conversion_loss"]["source_eval_wall_time_sec"] >= 0.0
+    assert ev2["conversion_loss"]["source_eval_wall_time_sec"] >= 0.0
+    for v1, v2 in zip(ev1["variants"], ev2["variants"], strict=True):
+        assert v1["variant"] == v2["variant"]
+        assert v1["metrics"] == v2["metrics"]
+        assert v1["quantization_loss"] == v2["quantization_loss"]
+
+    eval_json_path = ws.workspace_root / envelopes[2]["data"]["evaluation_path_rel"]
+    summary_path = ws.workspace_root / envelopes[2]["data"]["summary_path_rel"]
+    eval_json_lower = eval_json_path.read_text(encoding="utf-8").lower()
+    summary_raw = summary_path.read_text(encoding="utf-8")
+    summary_no_disclaimer = summary_raw.lower().replace("never gpu-accelerated", "")
+    for forbidden_claim in ("gpu accelerated", "gpu-accelerated"):
+        assert forbidden_claim not in eval_json_lower
+        assert forbidden_claim not in summary_no_disclaimer
+    assert "CPU only (never GPU-accelerated)" in summary_raw
+
+    h_code, h_out, h_err = invoke_cli(
+        [
+            "evaluate",
+            ws.model_id,
+            "--run",
+            run_id,
+            "--workers",
+            "2",
+            "--force",
+            "--zoo-dir",
+            str(ws.zoo_dir),
+            "--artifacts-dir",
+            str(ws.artifacts_dir),
+            "--workspace-dir",
+            str(ws.workspace_root),
+        ]
+    )
+    assert h_code == 0, h_err
+    assert h_err.strip() != ""
+    for variant_name in ("fp32", "fp16", "int8_dynamic", "int8_full"):
+        assert variant_name in h_err
+        assert variant_name in h_out
+    assert "CPU" in h_err
+    sample_count = int(ev2["dataset_provenance"]["sample_count"])
+    assert sample_count > 0
+    assert f"{sample_count}/{sample_count}" in h_err
+    assert "CPU only" in h_out
+    assert "Conversion Loss" in h_out
+    combined_human = (h_out + h_err).lower().replace("never gpu-accelerated", "")
+    assert "gpu accelerated" not in combined_human
+    assert "gpu-accelerated" not in combined_human

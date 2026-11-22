@@ -20,6 +20,10 @@
             "evaluation_path_rel": { "type": "string", "minLength": 1 },
             "evaluation": {
               "$ref": "https://edgeforge.local/contracts/run-record/evaluation.schema.json"
+            },
+            "summary_path_rel": { "type": "string", "minLength": 1 },
+            "manifest": {
+              "$ref": "https://edgeforge.local/contracts/run-record/manifest.schema.json"
             }
           }
         }

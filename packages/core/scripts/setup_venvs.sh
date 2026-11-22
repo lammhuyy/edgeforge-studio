@@ -74,10 +74,20 @@ verify_env_imports() {
   fi
 }
 
+verify_core_litert() {
+  local core_py="${EDGEFORGE_CORE_PYTHON:-$(command -v python3)}"
+  if "$core_py" -c "import ai_edge_litert.interpreter as litert; import importlib.metadata as m; print(f'core litert ok: ai-edge-litert={m.version(\"ai-edge-litert\")} (CPU-only, no full TensorFlow)')" 2>/dev/null; then
+    return 0
+  fi
+  echo "WARN: ai-edge-litert not yet installed in core Python ($core_py). Install packages/core (pip install -e packages/core) to enable CPU LiteRT evaluation." >&2
+}
+
 provision_env "torch-export"
 verify_env_imports "torch-export"
 
 provision_env "tf-convert"
 verify_env_imports "tf-convert"
+
+verify_core_litert
 
 echo "==> Done. Isolated worker environments ready under $VENVS_DIR"

@@ -15,6 +15,7 @@ dependencies = [
     "Pillow>=10.0,<12",
     "jsonschema[format-nongpl]>=4.23,<5",
     "referencing>=0.35,<1",
+    "ai-edge-litert>=1.0,<2",
 ]
 
 [project.optional-dependencies]
@@ -68,6 +69,8 @@ module = [
     "jsonschema",
     "PIL",
     "PIL.*",
+    "ai_edge_litert",
+    "ai_edge_litert.*",
 ]
 ignore_missing_imports = true
 

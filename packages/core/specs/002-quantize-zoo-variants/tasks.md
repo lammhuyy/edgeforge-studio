@@ -157,8 +157,8 @@ description: "Dependency-ordered task list for quantizing a converted zoo model 
 
 **Purpose**: Strengthen static import-boundary/security tests and run all verification gates across `../../contracts/` and `packages/core/`.
 
-- [ ] T036 [P] Extend static AST import-boundary tests in `packages/core/tests/unit/test_import_boundaries.py` to additionally forbid `ai_edge_litert`, `tflite_runtime`, and `tf_lite` across all non-worker `core` modules (including `tflite_flatbuffer.py`, `calibration.py`, `quantize_math.py`, and `stages/quantize.py`) and confirm `shell=False` + strict type annotations on all new files
-- [ ] T037 Run full validation gates (`make contracts-check` at repository root, `mypy --strict src tests`, `ruff check src tests`, and `pytest -m "not gpu and not slow"`) per [quickstart.md](quickstart.md)
+- [X] T036 [P] Extend static AST import-boundary tests in `packages/core/tests/unit/test_import_boundaries.py` to additionally forbid `ai_edge_litert`, `tflite_runtime`, and `tf_lite` across all non-worker `core` modules (including `tflite_flatbuffer.py`, `calibration.py`, `quantize_math.py`, and `stages/quantize.py`) and confirm `shell=False` + strict type annotations on all new files
+- [X] T037 Run full validation gates (`make contracts-check` at repository root, `mypy --strict src tests`, `ruff check src tests`, and `pytest -m "not gpu and not slow"`) per [quickstart.md](quickstart.md)
 
 ---
 
@@ -244,3 +244,12 @@ Task: "T028 [P] [US3] Implement TensorFlow-free FlatBuffer inspector in src/edge
 - All `[P]` tasks operate on disjoint files with zero unfulfilled dependencies.
 - Every constrained entity field in [data-model.md](data-model.md) is explicitly cited in its implementing task (`T006`, `T007`, `T008`, `T009`, `T022`, `T023`, `T028`, `T029`).
 - Default fast CI runs `pytest -m "not gpu and not slow"` using the tiny CNN fixture and a 100-sample synthetic disjoint calibration set; real `mobilenetv2_035_96` quantization is isolated behind `@pytest.mark.gpu` and `@pytest.mark.slow`.
+
+---
+
+## Phase 8: Convergence
+
+- [X] T038 CRITICAL: Enforce path-traversal containment (`is_relative_to`) on `DatasetSplit.split` and `samples.json` entry paths in `packages/core/src/edgeforge_core/calibration.py` (failing with `StructuredError(stage="quantize")`) and add traversal-rejection unit tests in `packages/core/tests/unit/test_calibration.py` per Root Constitution IX (partial)
+- [X] T039 Fix Pillow-decoded calibration image channel-order propagation in `packages/core/src/edgeforge_core/calibration.py` so `_load_sample_hwc` reports actual decoded order (`"RGB"`/`"GRAY"`) for `preprocess_image_array` (preserving RGB-to-BGR conversion when `manifest.preprocess.color_order == "BGR"`), and add Pillow image-loading (RGB/BGR) and missing-Pillow fallback unit tests in `packages/core/tests/unit/test_calibration.py` per FR-005 (partial)
+- [X] T040 Require quantization parameters (`required=True`) on all `INT8`/`UINT8` quantized weight and internal activation tensors in `verify_quantized_tflite` in `packages/core/src/edgeforge_core/tflite_flatbuffer.py`, and add unit tests covering missing quantization parameters on I/O and weight tensors plus `+inf` scale rejection in `packages/core/tests/unit/test_tflite_flatbuffer.py` per FR-007 (partial)
+- [X] T041 Emit boundary `QUANTIZE`/`DEQUANTIZE` adapters around integer internal ops in `_build_fixture_tflite_for_mode` in `packages/core/src/edgeforge_core/workers/tf_quantize_worker.py` when `mode == "int8_full"` and `io_type == "float32"`, and add a test verifying `int8_full` with `manifest.quantization.io_type == "float32"` records `mcu_deployable=False` (partial MCU suitability) with `float_ops_detected == []` in `packages/core/tests/integration/test_quantize_tiny_cnn.py` per FR-006 (partial)

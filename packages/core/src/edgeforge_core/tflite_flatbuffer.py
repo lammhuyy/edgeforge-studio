@@ -639,13 +639,15 @@ def verify_quantized_tflite(
 
     violations: list[str] = []
     io_requires_quant = expected_tensor_type in ("INT8", "UINT8")
-    io_tensor_indices = {t.index for t in (*insp.inputs, *insp.outputs)}
+    io_tensor_ids = {id(t) for t in (*insp.inputs, *insp.outputs)}
     for t in (*insp.inputs, *insp.outputs):
         _check_tensor_quant_params(t, violations, required=io_requires_quant)
     for t in insp.tensors:
-        if t.index in io_tensor_indices:
+        if id(t) in io_tensor_ids:
             continue
-        if t.quantization is not None:
+        if t.dtype in ("INT8", "UINT8"):
+            _check_tensor_quant_params(t, violations, required=True)
+        elif t.quantization is not None:
             _check_tensor_quant_params(t, violations, required=False)
 
     quant_params_valid = len(violations) == 0

@@ -249,6 +249,7 @@ def test_int8_full_floatio_allows_boundary_adapters_and_flags_internal_float_ops
         (0.0, 0, "INT8", "scale"),
         (-0.5, 0, "INT8", "scale"),
         (math.nan, 0, "INT8", "scale"),
+        (math.inf, 0, "INT8", "scale"),
         (0.05, 200, "INT8", "zero_point"),
         (0.05, -1, "UINT8", "zero_point"),
         (0.05, 300, "UINT8", "zero_point"),
@@ -332,3 +333,55 @@ def test_fp16_and_int8_dynamic_verdicts_and_invalid_magic_rejected(tmp_path: Pat
     bad_magic.write_bytes(b"NOT_A_FLATBUFFER")
     with pytest.raises(ValueError, match="TFL3"):
         inspect_tflite_flatbuffer(bad_magic)
+
+
+def test_missing_quantization_parameters_on_io_and_weight_tensors_fail(tmp_path: Path) -> None:
+    """Missing quantization parameters on INT8/UINT8 I/O or weight tensors fail verification."""
+    missing_io = tmp_path / "missing_io_qparams.tflite"
+    missing_io.write_bytes(
+        build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(name="input", shape=[1, 4], dtype="INT8"),
+                FlatBufferTensorSpec(
+                    name="output", shape=[1, 4], dtype="INT8", scales=[0.05], zero_points=[0]
+                ),
+            ],
+            operators=[FlatBufferOperatorSpec(opcode_name="RELU", inputs=[0], outputs=[1])],
+            subgraph_inputs=[0],
+            subgraph_outputs=[1],
+        )
+    )
+    io_rep = verify_quantized_tflite(
+        missing_io, mode="int8_full", manifest_io_type="int8", leak_policy="flag"
+    )
+    assert io_rep.status == "failed"
+    assert io_rep.quant_params_valid is False
+    assert any("input" in v and "missing" in v.lower() for v in io_rep.quant_param_violations)
+
+    missing_weight = tmp_path / "missing_weight_qparams.tflite"
+    missing_weight.write_bytes(
+        build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(
+                    name="input", shape=[1, 4], dtype="INT8", scales=[0.05], zero_points=[0]
+                ),
+                FlatBufferTensorSpec(
+                    name="w_i8", shape=[4, 4], dtype="INT8", buffer_bytes=bytes([1] * 16)
+                ),
+                FlatBufferTensorSpec(
+                    name="output", shape=[1, 4], dtype="INT8", scales=[0.05], zero_points=[0]
+                ),
+            ],
+            operators=[
+                FlatBufferOperatorSpec(opcode_name="FULLY_CONNECTED", inputs=[0, 1], outputs=[2])
+            ],
+            subgraph_inputs=[0],
+            subgraph_outputs=[2],
+        )
+    )
+    w_rep = verify_quantized_tflite(
+        missing_weight, mode="int8_full", manifest_io_type="int8", leak_policy="flag"
+    )
+    assert w_rep.status == "failed"
+    assert w_rep.quant_params_valid is False
+    assert any("w_i8" in v and "missing" in v.lower() for v in w_rep.quant_param_violations)

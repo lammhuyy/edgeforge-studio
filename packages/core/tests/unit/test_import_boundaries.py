@@ -27,10 +27,20 @@ FORBIDDEN_ORCHESTRATOR_ML_MODULES = {
     "torchvision",
     "ultralytics",
     "tensorflow",
+    "ai_edge_litert",
+    "tflite_runtime",
+    "tf_lite",
     "onnx2tf",
     "onnx",
     "onnxruntime",
 }
+
+REQUIRED_TF_FREE_QUANTIZE_MODULES = (
+    "tflite_flatbuffer.py",
+    "calibration.py",
+    "quantize_math.py",
+    "stages/quantize.py",
+)
 
 
 def _imported_top_modules(tree: ast.AST) -> set[str]:
@@ -54,15 +64,22 @@ def test_no_web_or_cross_component_imports() -> None:
 
 
 def test_heavy_frameworks_isolated_from_core_orchestrator() -> None:
-    """Core orchestrator modules must never import PyTorch, TensorFlow, ONNX, or onnx2tf."""
+    """Core modules must never import PyTorch, TensorFlow, LiteRT, ONNX, or onnx2tf."""
+    scanned: set[str] = set()
     for py_file in sorted(SRC_ROOT.rglob("*.py")):
         rel = py_file.relative_to(SRC_ROOT).as_posix()
         if rel.startswith("workers/") or rel.startswith("zoo/"):
             continue
+        scanned.add(rel)
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         imported = _imported_top_modules(tree)
         violations = sorted(imported & FORBIDDEN_ORCHESTRATOR_ML_MODULES)
         assert not violations, f"Heavy ML framework imported in core module {rel}: {violations}"
+
+    for required_rel in REQUIRED_TF_FREE_QUANTIZE_MODULES:
+        assert required_rel in scanned, (
+            f"Expected TensorFlow-free quantization module not scanned: {required_rel}"
+        )
 
 
 def test_subprocess_calls_enforce_shell_false() -> None:

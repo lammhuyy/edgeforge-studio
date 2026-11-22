@@ -217,7 +217,7 @@ def _build_fixture_tflite_for_mode(
             subgraph_outputs=[2],
         )
 
-    if req.mode == "int8_full_floatio":
+    if req.mode == "int8_full_floatio" or (req.mode == "int8_full" and req.io_type == "float32"):
         return build_minimal_tflite_flatbuffer(
             tensors=[
                 FlatBufferTensorSpec(name="input", shape=req.input_shape_nhwc, dtype="FLOAT32"),

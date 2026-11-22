@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import sys
 
 from edgeforge_core.cli import invoke_cli
+from edgeforge_core.stages.convert import run_convert_stage
+from edgeforge_core.stages.quantize import run_quantize_stage
 from edgeforge_core.store import compute_sha256
-from tests.conftest import TinyCnnQuantizeWorkspace
+from tests.conftest import TinyCnnQuantizeWorkspace, write_test_manifest
 
 
 def test_tiny_cnn_quantize_all_modes_human_and_json(
@@ -120,3 +123,54 @@ def test_tiny_cnn_quantize_all_modes_human_and_json(
     assert "int8_dynamic" in h_out
     assert "int8_full" in h_out
     assert "MCU-deployable" in h_out or "mcu_deployable" in h_out.lower()
+
+
+def test_int8_full_with_manifest_float32_io_type_marks_partial_mcu_suitability(
+    tiny_cnn_quantize_env: TinyCnnQuantizeWorkspace,
+) -> None:
+    """int8_full with manifest io_type='float32' keeps zero internal float ops & partial verdict."""
+    ws = tiny_cnn_quantize_env.base
+    model_id = "tiny_cnn_float32_io_test"
+    write_test_manifest(
+        zoo_dir=ws.zoo_dir,
+        model_id=model_id,
+        entrypoint="edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
+        weights_path=ws.weights_path,
+        weights_sha256=None,
+        calibration_path=tiny_cnn_quantize_env.dataset_root,
+        evaluation_path=tiny_cnn_quantize_env.dataset_root,
+        calibration_count=100,
+        evaluation_count=20,
+        default_modes=["fp32", "int8_full"],
+        io_type="float32",
+        leak_policy="fail",
+    )
+    conv = run_convert_stage(
+        model_id,
+        run_id="run_f32_io_001",
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+        tf_python=sys.executable,
+    )
+    assert conv.ok is True, conv.error
+
+    q_env = run_quantize_stage(
+        model_id,
+        modes=["int8_full"],
+        run_id="run_f32_io_001",
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        tf_python=sys.executable,
+    )
+    assert q_env.ok is True and q_env.data is not None, q_env.error
+    variant = q_env.data.variants[0]
+    assert variant.variant == "int8_full"
+    assert variant.io_type == "float32"
+    assert variant.float_ops_detected == []
+    assert variant.mcu_deployable is False
+    assert "partial" in variant.mcu_deployable_reason.lower()

@@ -52,9 +52,31 @@ class CalibrationProvenance(BaseModel):
     calibration_set_sha256: str = Field(pattern=SHA256_PATTERN)
 
 
-def _resolve_split_dir(split_spec: DatasetSplit) -> Path:
-    base = Path(split_spec.path)
-    return base / split_spec.split if split_spec.split else base
+def _resolve_split_dir(
+    split_spec: DatasetSplit,
+    *,
+    role: Literal["calibration", "evaluation"],
+) -> Path:
+    base = Path(split_spec.path).resolve()
+    if not split_spec.split:
+        return base
+    split_rel = Path(split_spec.split)
+    resolved = (base / split_rel).resolve()
+    if split_rel.is_absolute() or ".." in split_rel.parts or not resolved.is_relative_to(base):
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="quantize",
+                message=(
+                    f"Invalid {role} dataset split {split_spec.split!r}: "
+                    f"path traversal outside {base} is forbidden."
+                ),
+                remediation=(
+                    f"Set datasets.{role}.split to a relative subdirectory inside "
+                    f"datasets.{role}.path."
+                ),
+            )
+        )
+    return resolved
 
 
 def _enumerate_dataset_split(
@@ -63,7 +85,7 @@ def _enumerate_dataset_split(
     role: Literal["calibration", "evaluation"],
 ) -> tuple[Path, list[CalibrationSampleRecord], bool]:
     """Enumerate all sample records in a dataset split via samples.json or directory scan."""
-    split_dir = _resolve_split_dir(split_spec)
+    split_dir = _resolve_split_dir(split_spec, role=role)
     if not split_dir.is_dir():
         raise EdgeForgeConvertError(
             build_stage_failure_error(
@@ -97,6 +119,7 @@ def _enumerate_dataset_split(
                     remediation="Format samples.json as a list of {sample_id, path} objects.",
                 )
             )
+        split_root = split_dir.resolve()
         records: list[CalibrationSampleRecord] = []
         for entry in raw_entries:
             if not isinstance(entry, dict):
@@ -105,7 +128,26 @@ def _enumerate_dataset_split(
             rel = str(entry.get("path") or "").strip()
             if not sid or not rel:
                 continue
-            sample_path = (split_dir / rel).resolve()
+            rel_path = Path(rel)
+            sample_path = (split_root / rel_path).resolve()
+            if (
+                rel_path.is_absolute()
+                or ".." in rel_path.parts
+                or not sample_path.is_relative_to(split_root)
+            ):
+                raise EdgeForgeConvertError(
+                    build_stage_failure_error(
+                        stage="quantize",
+                        message=(
+                            f"Invalid {role} sample path {rel!r} for sample {sid!r} in "
+                            f"{index_path}: path traversal outside {split_root} is forbidden."
+                        ),
+                        remediation=(
+                            "Use relative paths strictly inside the dataset split directory "
+                            "in samples.json."
+                        ),
+                    )
+                )
             if not sample_path.is_file():
                 raise EdgeForgeConvertError(
                     build_stage_failure_error(
@@ -200,7 +242,11 @@ def _verify_disjoint_sets(
     )
 
 
-def _load_sample_hwc(sample_path: Path, *, target_color_order: str) -> NDArray[np.float64]:
+def _load_sample_hwc(
+    sample_path: Path,
+    *,
+    default_color_order: Literal["RGB", "BGR", "GRAY"],
+) -> tuple[NDArray[np.float64], Literal["RGB", "BGR", "GRAY"]]:
     suffix = sample_path.suffix.lower()
     if suffix in _NPY_EXTENSIONS:
         arr = np.load(sample_path, allow_pickle=False)
@@ -217,7 +263,7 @@ def _load_sample_hwc(sample_path: Path, *, target_color_order: str) -> NDArray[n
                     remediation="Store calibration .npy samples as 3D HWC uint8/float arrays.",
                 )
             )
-        return np.asarray(arr, dtype=np.float64)
+        return np.asarray(arr, dtype=np.float64), default_color_order
 
     try:
         from PIL import Image
@@ -234,12 +280,13 @@ def _load_sample_hwc(sample_path: Path, *, target_color_order: str) -> NDArray[n
         ) from exc
 
     with Image.open(sample_path) as img:
-        pil_mode = "L" if target_color_order == "GRAY" else "RGB"
+        pil_mode = "L" if default_color_order == "GRAY" else "RGB"
+        decoded_order: Literal["RGB", "GRAY"] = "GRAY" if pil_mode == "L" else "RGB"
         converted = img.convert(pil_mode)
         arr = np.asarray(converted, dtype=np.float64)
         if arr.ndim == 2:
             arr = arr[..., np.newaxis]
-        return arr
+        return arr, decoded_order
 
 
 def _save_npy_atomic(path: Path, arr: NDArray[np.float32]) -> Path:
@@ -317,18 +364,22 @@ def prepare_calibration_dataset(
 
     _, target_h, target_w, _ = manifest.input.shape
     color_order = manifest.preprocess.color_order
-    src_order = "RGB" if color_order == "NONE" else color_order
+    default_order: Literal["RGB", "BGR", "GRAY"] = "RGB" if color_order == "NONE" else color_order
 
-    processed = [
-        preprocess_image_array(
-            _load_sample_hwc(Path(rec.path), target_color_order=src_order),
-            src_color_order=src_order,
-            preprocess=manifest.preprocess,
-            target_height=target_h,
-            target_width=target_w,
-        )[0]
-        for rec in selected
-    ]
+    processed: list[NDArray[np.float32]] = []
+    for rec in selected:
+        hwc_arr, actual_src_order = _load_sample_hwc(
+            Path(rec.path), default_color_order=default_order
+        )
+        processed.append(
+            preprocess_image_array(
+                hwc_arr,
+                src_color_order=actual_src_order,
+                preprocess=manifest.preprocess,
+                target_height=target_h,
+                target_width=target_w,
+            )[0]
+        )
     stacked = np.stack(processed, axis=0).astype(np.float32)
     _save_npy_atomic(dest_npy_path, stacked)
 

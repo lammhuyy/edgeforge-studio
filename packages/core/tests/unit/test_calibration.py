@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import builtins
+import json
+import sys
+import types
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
+import yaml
 
 from edgeforge_core.calibration import (
     CALIBRATION_COUNT_DEFAULT,
@@ -265,3 +271,186 @@ def test_quantize_stage_fails_fast_before_any_mode_on_overlap(
     run_dir = ws.artifacts_dir / "overlap_e2e_model" / "run_overlap_001"
     assert not (run_dir / "quantize_fp16").exists()
     assert not (run_dir / "quantize_int8_full").exists()
+
+
+def test_calibration_rejects_path_traversal_in_split_and_samples_json(
+    tiny_cnn_quantize_env: TinyCnnQuantizeWorkspace,
+    tmp_path: Path,
+) -> None:
+    """Dataset split and samples.json entries escaping root directories fail fast."""
+    ds_root = tmp_path / "ds_trav"
+    cal_dir, _eval_dir = create_disjoint_calibration_eval_datasets(
+        ds_root, cal_count=100, eval_count=10, seed=42
+    )
+    outside_file = tmp_path / "outside.npy"
+    np.save(outside_file, np.zeros((16, 16, 3), dtype=np.uint8), allow_pickle=False)
+
+    # 1. Path traversal in DatasetSplit.split (escaping root or containing '..' segments)
+    for bad_split in ("../outside_dir", "../ds_trav/train", str(cal_dir.resolve())):
+        bad_split_manifest = write_test_manifest(
+            zoo_dir=tmp_path / "zoo",
+            model_id="trav_split_model",
+            entrypoint="edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
+            weights_path=tiny_cnn_quantize_env.base.weights_path,
+            calibration_path=ds_root,
+            evaluation_path=ds_root,
+            calibration_split=bad_split,
+            evaluation_split="val",
+            calibration_count=100,
+            evaluation_count=10,
+            default_modes=["fp32", "int8_full"],
+            io_type="int8",
+        )
+        with pytest.raises(EdgeForgeConvertError) as exc_split:
+            prepare_calibration_dataset(
+                load_zoo_manifest(bad_split_manifest),
+                dest_npy_path=tmp_path / "trav_split.npy",
+            )
+        assert exc_split.value.structured_error.stage == "quantize"
+        assert "traversal" in exc_split.value.structured_error.message.lower()
+
+    # 2. Relative traversal and absolute path inside samples.json
+    for bad_entry_path in ("../../outside.npy", str(outside_file.resolve())):
+        (cal_dir / "samples.json").write_text(
+            json.dumps([{"sample_id": "escape_0", "path": bad_entry_path}]) + "\n",
+            encoding="utf-8",
+        )
+        ok_split_manifest = write_test_manifest(
+            zoo_dir=tmp_path / "zoo",
+            model_id="trav_index_model",
+            entrypoint="edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
+            weights_path=tiny_cnn_quantize_env.base.weights_path,
+            calibration_path=ds_root,
+            evaluation_path=ds_root,
+            calibration_count=100,
+            evaluation_count=10,
+            default_modes=["fp32", "int8_full"],
+            io_type="int8",
+        )
+        with pytest.raises(EdgeForgeConvertError) as exc_idx:
+            prepare_calibration_dataset(
+                load_zoo_manifest(ok_split_manifest),
+                dest_npy_path=tmp_path / "trav_idx.npy",
+            )
+        assert exc_idx.value.structured_error.stage == "quantize"
+        assert "traversal" in exc_idx.value.structured_error.message.lower()
+
+
+def test_calibration_pillow_image_loading_rgb_bgr_and_missing_pillow(
+    tiny_cnn_quantize_env: TinyCnnQuantizeWorkspace,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pillow PNG decoding respects RGB->BGR swapping and fails cleanly when Pillow is absent."""
+    img_root = tmp_path / "png_ds"
+    train_dir = img_root / "train"
+    val_dir = img_root / "val"
+    train_dir.mkdir(parents=True, exist_ok=True)
+    val_dir.mkdir(parents=True, exist_ok=True)
+
+    arrays_by_path: dict[str, np.ndarray[Any, Any]] = {}
+    for idx in range(100):
+        arr = np.zeros((16, 16, 3), dtype=np.uint8)
+        arr[:, :, 0] = np.uint8(200)
+        arr[:, :, 1] = np.uint8(100)
+        arr[:, :, 2] = np.uint8(50)
+        arr[0, 0, 0] = np.uint8(idx)
+        p = train_dir / f"img_{idx:04d}.png"
+        p.write_bytes(f"PNG_TRAIN_{idx:04d}".encode())
+        arrays_by_path[str(p.resolve())] = arr
+
+    for idx in range(10):
+        arr = np.zeros((16, 16, 3), dtype=np.uint8)
+        arr[:, :, 0] = np.uint8(10 + idx)
+        arr[:, :, 1] = np.uint8(20)
+        arr[:, :, 2] = np.uint8(30)
+        p = val_dir / f"val_{idx:04d}.png"
+        p.write_bytes(f"PNG_VAL_{idx:04d}".encode())
+        arrays_by_path[str(p.resolve())] = arr
+
+    # Provide a minimal PIL.Image stub simulating Pillow RGB/L decoding without requiring PIL wheel
+    class _FakeImageObj:
+        def __init__(self, rgb_arr: np.ndarray[Any, Any]) -> None:
+            self._arr = rgb_arr
+
+        def __enter__(self) -> _FakeImageObj:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def convert(self, mode: str) -> np.ndarray[Any, Any]:
+            if mode == "L":
+                return self._arr[:, :, 0]
+            return self._arr
+
+    fake_image_mod = types.ModuleType("PIL.Image")
+
+    def _fake_open(path: Path) -> _FakeImageObj:
+        return _FakeImageObj(arrays_by_path[str(Path(path).resolve())])
+
+    fake_image_mod.open = _fake_open  # type: ignore[attr-defined]
+    fake_pil_pkg = types.ModuleType("PIL")
+    fake_pil_pkg.Image = fake_image_mod  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "PIL", fake_pil_pkg)
+    monkeypatch.setitem(sys.modules, "PIL.Image", fake_image_mod)
+
+    manifest_path = write_test_manifest(
+        zoo_dir=tmp_path / "zoo",
+        model_id="png_bgr_model",
+        entrypoint="edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
+        weights_path=tiny_cnn_quantize_env.base.weights_path,
+        calibration_path=img_root,
+        evaluation_path=img_root,
+        calibration_count=100,
+        evaluation_count=10,
+        default_modes=["fp32", "int8_full"],
+        io_type="int8",
+    )
+
+    # Default color_order="RGB" keeps [R=200, G=100, B=50] / 255
+    rgb_out, _ = prepare_calibration_dataset(
+        load_zoo_manifest(manifest_path),
+        dest_npy_path=tmp_path / "rgb.npy",
+    )
+    rgb_arr = np.load(rgb_out, allow_pickle=False)
+    assert rgb_arr.shape == (100, 16, 16, 3)
+    assert rgb_arr[0, 1, 1].tolist() == pytest.approx([200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0])
+
+    # Manifest color_order="BGR" MUST swap Pillow-decoded RGB -> BGR ([50, 100, 200] / 255)
+    raw_manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    raw_manifest["preprocess"]["color_order"] = "BGR"
+    bgr_path = tmp_path / "zoo" / "png_bgr_model_bgr.yaml"
+    bgr_path.write_text(yaml.safe_dump(raw_manifest, sort_keys=False), encoding="utf-8")
+
+    bgr_out, _ = prepare_calibration_dataset(
+        load_zoo_manifest(bgr_path),
+        dest_npy_path=tmp_path / "bgr.npy",
+    )
+    bgr_arr = np.load(bgr_out, allow_pickle=False)
+    assert bgr_arr[0, 1, 1].tolist() == pytest.approx([50.0 / 255.0, 100.0 / 255.0, 200.0 / 255.0])
+
+    # Simulate Pillow absent -> structured error stage="quantize"
+    monkeypatch.delitem(sys.modules, "PIL.Image", raising=False)
+    monkeypatch.delitem(sys.modules, "PIL", raising=False)
+    real_import = builtins.__import__
+
+    def _blocked_pil_import(
+        name: str,
+        globals_: dict[str, Any] | None = None,
+        locals_: dict[str, Any] | None = None,
+        fromlist: tuple[str, ...] = (),
+        level: int = 0,
+    ) -> Any:
+        if name == "PIL" or name.startswith("PIL."):
+            raise ImportError("Simulated missing Pillow")
+        return real_import(name, globals_, locals_, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", _blocked_pil_import)
+    with pytest.raises(EdgeForgeConvertError) as exc_pil:
+        prepare_calibration_dataset(
+            load_zoo_manifest(manifest_path),
+            dest_npy_path=tmp_path / "no_pil.npy",
+        )
+    assert exc_pil.value.structured_error.stage == "quantize"
+    assert "pillow" in exc_pil.value.structured_error.message.lower()

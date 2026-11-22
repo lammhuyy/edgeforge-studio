@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import io
+import os
 import random
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -12,14 +15,48 @@ from typing import Any
 
 @contextlib.contextmanager
 def redirect_framework_io(log_path: Path) -> Iterator[None]:
-    """Redirect Python sys.stdout and sys.stderr to log_path so worker stdout stays JSON-only."""
+    """Redirect Python and native stdout/stderr to log_path so worker stdout stays JSON-only."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    with (
-        log_path.open("a", encoding="utf-8") as log_fh,
-        contextlib.redirect_stdout(log_fh),
-        contextlib.redirect_stderr(log_fh),
-    ):
-        yield
+    with log_path.open("a", encoding="utf-8") as log_fh:
+        log_fd = log_fh.fileno()
+        orig_out_fd: int | None = None
+        orig_err_fd: int | None = None
+        saved_out_fd: int | None = None
+        saved_err_fd: int | None = None
+        try:
+            orig_out_fd = sys.stdout.fileno()
+            orig_err_fd = sys.stderr.fileno()
+            sys.stdout.flush()
+            sys.stderr.flush()
+            saved_out_fd = os.dup(orig_out_fd)
+            saved_err_fd = os.dup(orig_err_fd)
+            os.dup2(log_fd, orig_out_fd)
+            os.dup2(log_fd, orig_err_fd)
+        except (AttributeError, io.UnsupportedOperation, OSError, ValueError):
+            if saved_out_fd is not None:
+                os.close(saved_out_fd)
+                saved_out_fd = None
+            if saved_err_fd is not None:
+                os.close(saved_err_fd)
+                saved_err_fd = None
+
+        try:
+            with contextlib.redirect_stdout(log_fh), contextlib.redirect_stderr(log_fh):
+                yield
+        finally:
+            try:
+                log_fh.flush()
+            finally:
+                if saved_out_fd is not None and orig_out_fd is not None:
+                    try:
+                        os.dup2(saved_out_fd, orig_out_fd)
+                    finally:
+                        os.close(saved_out_fd)
+                if saved_err_fd is not None and orig_err_fd is not None:
+                    try:
+                        os.dup2(saved_err_fd, orig_err_fd)
+                    finally:
+                        os.close(saved_err_fd)
 
 
 def seed_worker_rngs(seed: int, *, torch_mod: Any = None, tf_mod: Any = None) -> None:

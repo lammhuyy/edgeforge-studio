@@ -171,7 +171,7 @@ def test_tf_convert_real_stack_failure_branches_and_stdout_isolation(
     class _FakeInterpreter:
         def __init__(self, model_path: str) -> None:
             _ = model_path
-            self._out = np.ones((16, 4), dtype=np.float32) * 0.5
+            self._batch = 1
 
         def get_input_details(self) -> list[dict[str, Any]]:
             return [{"index": 0}]
@@ -179,21 +179,19 @@ def test_tf_convert_real_stack_failure_branches_and_stdout_isolation(
         def get_output_details(self) -> list[dict[str, Any]]:
             return [{"index": 1}]
 
-        def resize_tensor_input(self, idx: int, shape: list[int]) -> None:
-            _ = (idx, shape)
-
         def allocate_tensors(self) -> None:
             return None
 
         def set_tensor(self, idx: int, arr: NDArray[np.float32]) -> None:
-            _ = (idx, arr)
+            _ = idx
+            self._batch = int(arr.shape[0])
 
         def invoke(self) -> None:
             return None
 
         def get_tensor(self, idx: int) -> NDArray[np.float32]:
             _ = idx
-            return self._out
+            return np.ones((self._batch, 4), dtype=np.float32) * 0.5
 
     class _FakeTFLiteModule:
         Interpreter = _FakeInterpreter
@@ -211,9 +209,10 @@ def test_tf_convert_real_stack_failure_branches_and_stdout_isolation(
             *,
             input_onnx_file_path: str,
             output_folder_path: str,
+            batch_size: int | None = None,
             non_verbose: bool = True,
         ) -> None:
-            _ = (input_onnx_file_path, non_verbose)
+            _ = (input_onnx_file_path, batch_size, non_verbose)
             print("NOISY_ONNX2TF_BANNER")
             out_file = Path(output_folder_path) / "model_float32.tflite"
             out_file.write_bytes(b"\x1c\x00\x00\x00TFL3stub")

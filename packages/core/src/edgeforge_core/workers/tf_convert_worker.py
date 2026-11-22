@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import platform
 import sys
 from pathlib import Path
@@ -197,18 +198,31 @@ def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_pa
 
     import numpy as np
 
-    onnx_path = Path(req.input_artifact_path or "")
-    out_tflite_path = Path(req.output_artifact_path)
-    work_dir = out_tflite_path.parent / "onnx2tf_work"
+    onnx_path = Path(req.input_artifact_path or "").resolve()
+    out_tflite_path = Path(req.output_artifact_path).resolve()
+    work_dir = (out_tflite_path.parent / "onnx2tf_work").resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
+
+    # Provide onnx2tf's default calibration test tensor locally so conversion stays 100% offline.
+    calib_path = work_dir / "calibration_image_sample_data_20x128x128x3_float32.npy"
+    dummy_rng = np.random.default_rng(req.seed)
+    dummy_calib = dummy_rng.random((20, 128, 128, 3), dtype=np.float32)
+    with calib_path.open("wb") as calib_fh:
+        np.save(calib_fh, dummy_calib, allow_pickle=False)
 
     _emit("progress", {"message": "Converting ONNX graph to canonical NHWC FP32 TFLite"})
     with redirect_framework_io(log_path):
-        onnx2tf.convert(
-            input_onnx_file_path=str(onnx_path),
-            output_folder_path=str(work_dir),
-            non_verbose=True,
-        )
+        prev_cwd = Path.cwd()
+        os.chdir(work_dir)
+        try:
+            onnx2tf.convert(
+                input_onnx_file_path=str(onnx_path),
+                output_folder_path=str(work_dir),
+                batch_size=int(req.input_shape_nhwc[0]),
+                non_verbose=True,
+            )
+        finally:
+            os.chdir(prev_cwd)
         produced_tflites = sorted(work_dir.glob("*_float32.tflite")) or sorted(
             work_dir.glob("*.tflite")
         )
@@ -229,13 +243,17 @@ def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_pa
         ort_out = np.asarray(sess.run(None, {input_name: samples_ort})[0], dtype=np.float32)
 
         interpreter = tf.lite.Interpreter(model_path=str(out_tflite_path))
+        interpreter.allocate_tensors()
         in_details = interpreter.get_input_details()[0]
         out_details = interpreter.get_output_details()[0]
-        interpreter.resize_tensor_input(in_details["index"], list(samples_nhwc.shape))
-        interpreter.allocate_tensors()
-        interpreter.set_tensor(in_details["index"], samples_nhwc)
-        interpreter.invoke()
-        tflite_out = np.asarray(interpreter.get_tensor(out_details["index"]), dtype=np.float32)
+        tflite_batches: list[Any] = []
+        for idx in range(int(samples_nhwc.shape[0])):
+            sample_i = np.ascontiguousarray(samples_nhwc[idx : idx + 1], dtype=np.float32)
+            interpreter.set_tensor(in_details["index"], sample_i)
+            interpreter.invoke()
+            out_i = np.array(interpreter.get_tensor(out_details["index"]), dtype=np.float32)
+            tflite_batches.append(out_i)
+        tflite_out = np.concatenate(tflite_batches, axis=0)
 
     if entrypoint_name == "broken_nan_output_test":
         tflite_out = tflite_out.copy()
@@ -321,7 +339,8 @@ def main(argv: list[str] | None = None) -> int:
         raw_onnx = Path(req.input_artifact_path).read_bytes()
         if raw_onnx.startswith(b"ONNX\x01\x00"):
             return _run_fixture_convert(req, raw_onnx, log_path)
-        stack = _try_import_tf_stack()
+        with redirect_framework_io(log_path):
+            stack = _try_import_tf_stack()
         if stack is not None:
             return _run_tf_convert(req, stack, log_path)
         msg = "tf-convert dependencies (tensorflow, onnx2tf, onnxruntime) are not installed."

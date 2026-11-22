@@ -147,7 +147,7 @@ class ParityReport(BaseModel):
 class RunStageManifest(BaseModel):
     """Stage provenance manifest conforming to contracts/run-record/schemas/manifest.schema.json."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
     schema_version: str = Field(default="1.1.0", pattern=SEMVER_PATTERN)
     model_id: str = Field(pattern=SAFE_ID_PATTERN)

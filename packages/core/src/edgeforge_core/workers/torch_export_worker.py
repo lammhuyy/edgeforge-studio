@@ -315,7 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     req = StageWorkerRequest.model_validate_json(args.request.read_text(encoding="utf-8"))
     log_path = Path(req.log_file_path)
     try:
-        stack = _try_import_torch_stack()
+        with redirect_framework_io(log_path):
+            stack = _try_import_torch_stack()
         entrypoint_name = req.entrypoint.split(":")[-1]
         if stack is not None:
             return _run_torch_export(req, stack, log_path)

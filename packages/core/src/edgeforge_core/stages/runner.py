@@ -42,7 +42,7 @@ _VENV_DIRS: dict[WorkerStageName, str] = {
 class StageWorkerRequest(BaseModel):
     """JSON request file passed to an isolated conversion stage subprocess worker."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
     schema_version: str = Field(default="1.0.0", pattern=SEMVER_PATTERN)
     stage: WorkerStageName
@@ -145,6 +145,8 @@ def _build_worker_env(seed: int) -> dict[str, str]:
             "TF_DETERMINISTIC_OPS": "1",
             "TF_NUM_INTEROP_THREADS": "1",
             "TF_NUM_INTRAOP_THREADS": "1",
+            "TF_CPP_MIN_LOG_LEVEL": "2",
+            "TF_ENABLE_ONEDNN_OPTS": "0",
             "CUBLAS_WORKSPACE_CONFIG": ":4096:8",
         }
     )

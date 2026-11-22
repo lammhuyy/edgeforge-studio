@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -83,14 +84,11 @@ def list_models(*, zoo_root: Path | None = None) -> list[dict[str, Any]]:
 
 def _probe_python_executable(exe: str, locked_python: str) -> tuple[bool, str | None, bool]:
     exe_path = Path(exe)
-    available = exe_path.is_file() or shutil.which(exe) is not None
-    if not available:
+    which_exe = shutil.which(exe) if not exe_path.is_file() else str(exe_path)
+    if not exe_path.is_file() and which_exe is None:
         return False, None, False
-    is_fallback = (
-        exe_path.resolve() == Path(sys.executable).resolve()
-        if exe_path.is_file()
-        else (exe == sys.executable)
-    )
+    candidate = which_exe or str(exe_path)
+    is_fallback = os.path.abspath(candidate) == os.path.abspath(sys.executable)
     version = sys.version.split()[0] if is_fallback else locked_python
     return True, version, is_fallback
 

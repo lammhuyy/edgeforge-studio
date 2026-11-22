@@ -54,7 +54,7 @@ class StructuredError(BaseModel):
 class ConvertCliData(BaseModel):
     """Successful payload for edgeforge convert --json."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
 
     model_id: str = Field(pattern=SAFE_ID_PATTERN)
     run_id: str = Field(pattern=SAFE_ID_PATTERN)

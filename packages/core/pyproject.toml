@@ -12,6 +12,7 @@ dependencies = [
     "pydantic>=2.7,<3",
     "PyYAML>=6.0,<7",
     "numpy>=1.26,<3",
+    "Pillow>=10.0,<12",
     "jsonschema[format-nongpl]>=4.23,<5",
     "referencing>=0.35,<1",
 ]
@@ -65,6 +66,8 @@ module = [
     "tensorflow",
     "onnx2tf",
     "jsonschema",
+    "PIL",
+    "PIL.*",
 ]
 ignore_missing_imports = true
 

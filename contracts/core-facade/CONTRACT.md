@@ -2,7 +2,7 @@
 
 - **Owner**: `core`
 - **Consumers**: `api`
-- **Schema Version**: `1.1.0`
+- **Schema Version**: `1.2.0`
 
 ## Purpose
 
@@ -36,6 +36,8 @@ def run_stage(
     modes: list[str] | None = None,
     targets: list[str] | None = None,
     seed: int = 42,
+    force: bool = False,
+    calibration_count: int | None = None,
 ) -> dict[str, Any]: ...
 
 def get_evaluation(model_id: str, run_id: str) -> dict[str, Any]: ...

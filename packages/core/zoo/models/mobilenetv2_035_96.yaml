@@ -1,4 +1,4 @@
-schema_version: "1.1.0"
+schema_version: "1.2.0"
 id: mobilenetv2_035_96
 display_name: MobileNetV2 0.35x (96x96 Image Classification)
 task: classification
@@ -40,7 +40,7 @@ datasets:
   calibration:
     path: /var/lib/edgeforge/datasets/imagenette2
     split: train
-    count: 128
+    count: 200
     seed: 42
   evaluation:
     path: /var/lib/edgeforge/datasets/imagenette2

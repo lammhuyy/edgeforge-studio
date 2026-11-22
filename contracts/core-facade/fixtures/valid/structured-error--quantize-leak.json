@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.2.0",
+  "stage": "quantize_int8_full",
+  "op_name_if_known": "SOFTMAX",
+  "message": "Full-integer quantization leak detected under leak_policy='fail': remaining float operators ['SOFTMAX'].",
+  "log_excerpt": "FlatBuffer inspection found float tensor on operator SOFTMAX.",
+  "remediation": "Replace or re-quantize offending float operators or set quantization.leak_policy to 'flag' if non-MCU fallback is acceptable."
+}

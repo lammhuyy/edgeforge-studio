@@ -30,7 +30,7 @@ Because `evaluation.schema.json` and `cli-evaluate.schema.json` enforce `"additi
    - Under `$defs.variant_evaluation.properties.variant.enum`:
      - Add `"int8_full_floatio"` alongside `["fp32", "fp16", "int8_dynamic", "int8_full"]`.
    - Keep `execution_device: {"const": "cpu"}` strictly unchanged and keep every existing `required` array unchanged so 100% of `1.0.0`, `1.1.0`, and `1.2.0` fixtures remain valid.
-   - Add valid fixture (`evaluation--classification-v1.3-fallback.json`) exercising the additive fields and invalid fixture (`evaluation--invalid-source-device.json` / `evaluation--gpu-claim-rejected.json`).
+   - Add valid fixture (`evaluation--classification-v1.3-fallback.json`) exercising the additive fields and invalid fixtures (`evaluation--v1.3-invalid-source-device.json` and `evaluation--v1.3-gpu-claim-rejected.json`, after checking existing filenames under `fixtures/invalid/`).
 
 2. **`core-facade` (`1.2.0 -> 1.3.0`)** in `../../contracts/core-facade/schemas/cli-evaluate.schema.json` and `../../contracts/core-facade/CONTRACT.md`:
    - Under `properties.data.oneOf[1].properties` (all optional; `required: ["evaluation_path_rel", "evaluation"]` unchanged):

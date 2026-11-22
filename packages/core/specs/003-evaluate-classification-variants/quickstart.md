@@ -50,7 +50,8 @@ pytest -m "not slow and not gpu and not hardware"
 ```bash
 cd /home/fablabnnlh/edgeforge-studio
 make setup-envs
-python3 data/scripts/fetch_imagenette.py --dest data/local/imagenette2
+# Match mobilenetv2_035_96.yaml directly (or fetch to data/local/imagenette2 and symlink/point a local manifest copy):
+python3 data/scripts/fetch_imagenette.py --dest /var/lib/edgeforge/datasets/imagenette2
 ```
 
 Verify `git status` shows zero untracked dataset or weight files.

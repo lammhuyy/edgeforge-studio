@@ -139,7 +139,9 @@ RunDir (artifacts/<model_id>/<run_id>/)
 [CACHE CHECK]
   If not force and store.lookup_stage_cache(stage_input_hash) hits:
     ──► Restore evaluation.json & summary.md from verified CAS blobs atomically.
-    ──► Write manifest.json atomically (cache_hit=True, rerun_comparison).
+    ──► If cached evaluation.json has run_id != active_run_id, rewrite run_id = active_run_id
+        and re-render summary.md before atomic commit so evaluation.json.run_id == active_run_id always holds.
+    ──► Write manifest.json atomically (schema_version="1.3.0", cache_hit=True, rerun_comparison).
     ──► Return EvaluateCliEnvelope(ok=True).
 
 [EXECUTION]

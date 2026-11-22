@@ -67,6 +67,7 @@ Runs inside the isolated `torch-export` environment via `edgeforge_core.stages.r
 ```
 
 6. On any exception, emits an `error` JSON-line event with actionable `message`, bounded `log_excerpt`, and `remediation` (never a raw Python traceback on `stdout`) and exits non-zero.
+7. **Error Stage Mapping**: Inside `stages/runner.py`, `run_torch_eval_worker` maps internal worker stage `"evaluate_source_fp32"` to public `StructuredError.stage = "evaluate"` so all emitted failure envelopes validate strictly against `contracts/core-facade/schemas/structured-error.schema.json`.
 
 ---
 

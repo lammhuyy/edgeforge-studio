@@ -40,6 +40,9 @@ QuantizeStageName = Literal[
 VariantName = Literal["fp32", "fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
 IoType = Literal["int8", "uint8", "float32"]
 LeakPolicy = Literal["flag", "fail"]
+SourceFramework = Literal["pytorch", "keras", "onnx"]
+SourceExecutionDevice = Literal["cuda", "cpu"]
+MetricName = Literal["top1", "top5", "mAP@50", "audio_top1"]
 
 StageName = Literal[
     "source_to_onnx",
@@ -277,6 +280,129 @@ class QuantizedVariantRecord(BaseModel):
         if any(not op for op in value):
             raise ValueError("float_ops_detected entries must be non-empty strings")
         return value
+
+
+class DatasetProvenance(BaseModel):
+    """Dataset metadata embedded in evaluation.json per run-record v1.3.0."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    split: str = Field(min_length=1)
+    sample_count: int = Field(ge=1)
+    is_fallback_dataset: bool
+    fallback_label: str | None = None
+    seed: int | None = Field(default=None, ge=0)
+    dataset_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+
+    @model_validator(mode="after")
+    def _validate_fallback_label(self) -> DatasetProvenance:
+        if self.is_fallback_dataset and (
+            not isinstance(self.fallback_label, str) or not self.fallback_label.strip()
+        ):
+            raise ValueError(
+                "fallback_label must be a non-empty string when is_fallback_dataset is True"
+            )
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if data.get("seed") is None:
+            data.pop("seed", None)
+        if data.get("dataset_sha256") is None:
+            data.pop("dataset_sha256", None)
+        return data
+
+
+class ClassificationMetrics(BaseModel):
+    """Classification accuracy percentages (Top-1 and Top-5) in [0.0, 100.0]."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    top1: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
+    top5: float = Field(ge=0.0, le=100.0, allow_inf_nan=False)
+
+
+class ConversionLossRecord(BaseModel):
+    """Accuracy gap between source-framework FP32 and CPU TFLite FP32 baselines."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_framework: SourceFramework
+    metric_name: MetricName = "top1"
+    source_fp32_value: float = Field(allow_inf_nan=False)
+    tflite_fp32_value: float = Field(allow_inf_nan=False)
+    absolute_drop_pp: float = Field(allow_inf_nan=False)
+    relative_drop_pct: float = Field(allow_inf_nan=False)
+    source_execution_device: SourceExecutionDevice | None = None
+    source_eval_wall_time_sec: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    source_metrics: ClassificationMetrics | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        for key in ("source_execution_device", "source_eval_wall_time_sec", "source_metrics"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+class QuantizationLossRecord(BaseModel):
+    """Accuracy gap between CPU TFLite FP32 baseline and a precision variant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    baseline_variant: Literal["fp32"] = "fp32"
+    absolute_drop_pp: float = Field(allow_inf_nan=False)
+    relative_drop_pct: float = Field(allow_inf_nan=False)
+
+
+class VariantEvaluationRecord(BaseModel):
+    """Per-variant classification accuracy, size, compression, and deployability record."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    variant: VariantName
+    model_sha256: str = Field(pattern=SHA256_PATTERN)
+    metrics: ClassificationMetrics
+    primary_metric_name: Literal["top1"] = "top1"
+    quantization_loss: QuantizationLossRecord
+    file_size_bytes: int = Field(ge=1)
+    compression_ratio: float = Field(gt=0.0, allow_inf_nan=False)
+    eval_wall_time_sec: float = Field(ge=0.0, allow_inf_nan=False)
+    mcu_deployable: bool
+    mcu_deployable_reason: str = Field(min_length=1)
+
+
+class EvaluationReport(BaseModel):
+    """Machine-readable evaluation.json report conforming to run-record v1.3.0."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    schema_version: str = Field(default="1.3.0", pattern=SEMVER_PATTERN)
+    model_id: str = Field(pattern=SAFE_ID_PATTERN)
+    run_id: str = Field(pattern=SAFE_ID_PATTERN)
+    task: Literal["classification"] = "classification"
+    execution_device: Literal["cpu"] = "cpu"
+    dataset_provenance: DatasetProvenance
+    conversion_loss: ConversionLossRecord
+    variants: list[VariantEvaluationRecord] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_variant_ordering_and_uniqueness(self) -> EvaluationReport:
+        if self.variants[0].variant != "fp32":
+            raise ValueError("EvaluationReport.variants must begin with the 'fp32' baseline")
+        names = [item.variant for item in self.variants]
+        if len(set(names)) != len(names):
+            raise ValueError("EvaluationReport.variants must not contain duplicate variant names")
+        return self
 
 
 class RunStageManifest(BaseModel):

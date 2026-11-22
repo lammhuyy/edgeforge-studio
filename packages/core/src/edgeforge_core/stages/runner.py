@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from edgeforge_core.errors import (
     EdgeForgeConvertError,
+    ErrorStage,
     build_stage_failure_error,
 )
 from edgeforge_core.provenance import (
@@ -33,6 +34,7 @@ WorkerStageName = Literal[
     "quantize_int8_dynamic",
     "quantize_int8_full",
     "quantize_int8_full_floatio",
+    "evaluate_source_fp32",
 ]
 
 _WORKER_MODULES: dict[WorkerStageName, str] = {
@@ -42,6 +44,7 @@ _WORKER_MODULES: dict[WorkerStageName, str] = {
     "quantize_int8_dynamic": "edgeforge_core.workers.tf_quantize_worker",
     "quantize_int8_full": "edgeforge_core.workers.tf_quantize_worker",
     "quantize_int8_full_floatio": "edgeforge_core.workers.tf_quantize_worker",
+    "evaluate_source_fp32": "edgeforge_core.workers.torch_eval_worker",
 }
 
 _ENV_VAR_OVERRIDES: dict[WorkerStageName, str] = {
@@ -51,6 +54,7 @@ _ENV_VAR_OVERRIDES: dict[WorkerStageName, str] = {
     "quantize_int8_dynamic": "EDGEFORGE_TF_CONVERT_PYTHON",
     "quantize_int8_full": "EDGEFORGE_TF_CONVERT_PYTHON",
     "quantize_int8_full_floatio": "EDGEFORGE_TF_CONVERT_PYTHON",
+    "evaluate_source_fp32": "EDGEFORGE_TORCH_EXPORT_PYTHON",
 }
 
 _VENV_DIRS: dict[WorkerStageName, str] = {
@@ -60,6 +64,17 @@ _VENV_DIRS: dict[WorkerStageName, str] = {
     "quantize_int8_dynamic": "tf-convert",
     "quantize_int8_full": "tf-convert",
     "quantize_int8_full_floatio": "tf-convert",
+    "evaluate_source_fp32": "torch-export",
+}
+
+_ERROR_STAGE_MAP: dict[WorkerStageName, ErrorStage] = {
+    "source_to_onnx": "source_to_onnx",
+    "onnx_to_tflite_fp32": "onnx_to_tflite_fp32",
+    "quantize_fp16": "quantize_fp16",
+    "quantize_int8_dynamic": "quantize_int8_dynamic",
+    "quantize_int8_full": "quantize_int8_full",
+    "quantize_int8_full_floatio": "quantize_int8_full_floatio",
+    "evaluate_source_fp32": "evaluate",
 }
 
 
@@ -136,6 +151,33 @@ class QuantizeWorkerRequest(BaseModel):
                 "fp32_outputs_npy_path and variant_outputs_npy_path are required "
                 f"for INT8 mode {self.mode!r}"
             )
+        return self
+
+
+class TorchEvalWorkerRequest(BaseModel):
+    """JSON request file passed to the isolated torch-export FP32 evaluation worker."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    schema_version: str = Field(default="1.0.0", pattern=SEMVER_PATTERN)
+    stage: Literal["evaluate_source_fp32"] = "evaluate_source_fp32"
+    model_id: str = Field(pattern=SAFE_ID_PATTERN)
+    run_id: str = Field(pattern=SAFE_ID_PATTERN)
+    seed: int = Field(ge=0)
+    entrypoint: str = Field(min_length=1)
+    weights_path: str = Field(min_length=1)
+    input_shape_nhwc: list[int] = Field(min_length=4, max_length=4)
+    layout_source: Literal["NHWC", "NCHW", "NCW"]
+    num_classes: int = Field(ge=1)
+    samples_npy_path: str = Field(min_length=1)
+    output_logits_npy_path: str = Field(min_length=1)
+    batch_size: int = Field(default=32, ge=1)
+    log_file_path: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_positive_shape(self) -> TorchEvalWorkerRequest:
+        if any(dim < 1 for dim in self.input_shape_nhwc):
+            raise ValueError("input_shape_nhwc dimensions must all be >= 1")
         return self
 
 
@@ -251,6 +293,7 @@ def _execute_worker_subprocess(
     ]
 
     env = _build_worker_env(seed)
+    error_stage = _ERROR_STAGE_MAP[stage]
 
     try:
         proc = subprocess.run(  # noqa: S603 - explicit arg list with shell=False
@@ -266,7 +309,7 @@ def _execute_worker_subprocess(
         atomic_write_text(log_file_path, f"{type(exc).__name__}: {exc}\n")
         raise EdgeForgeConvertError(
             build_stage_failure_error(
-                stage=stage,
+                stage=error_stage,
                 message=f"Failed launching {stage} worker subprocess: {exc}",
                 raw_log=str(exc),
                 remediation="Verify worker Python executable path and toolchain environment.",
@@ -308,7 +351,7 @@ def _execute_worker_subprocess(
         )
         raise EdgeForgeConvertError(
             build_stage_failure_error(
-                stage=stage,
+                stage=error_stage,
                 message=str(payload.get("message") or f"{stage} stage failed."),
                 raw_log=raw_excerpt,
                 op_name_if_known=op_name,
@@ -321,7 +364,7 @@ def _execute_worker_subprocess(
         ArtifactStore.cleanup_temp_files(*cleanup_paths)
         raise EdgeForgeConvertError(
             build_stage_failure_error(
-                stage=stage,
+                stage=error_stage,
                 message=(
                     f"{stage} worker exited with status {proc.returncode} "
                     "without emitting a structured result."
@@ -338,7 +381,7 @@ def _execute_worker_subprocess(
         ArtifactStore.cleanup_temp_files(*cleanup_paths)
         raise EdgeForgeConvertError(
             build_stage_failure_error(
-                stage=stage,
+                stage=error_stage,
                 message=f"{stage} worker emitted unstructured non-JSON output on stdout.",
                 raw_log=combined_log,
                 remediation=(
@@ -386,5 +429,23 @@ def run_quantize_worker(
         request_json_path=request_json_path,
         log_file_path=Path(request.log_file_path),
         cleanup_paths=tuple(cleanup),
+        python_executable=python_executable,
+    )
+
+
+def run_torch_eval_worker(
+    request: TorchEvalWorkerRequest,
+    request_json_path: Path,
+    *,
+    python_executable: str | None = None,
+) -> WorkerJsonLineEvent:
+    """Execute source-framework FP32 evaluation worker via shell=False in torch-export venv."""
+    return _execute_worker_subprocess(
+        stage=request.stage,
+        seed=request.seed,
+        request_payload=request.model_dump(mode="json"),
+        request_json_path=request_json_path,
+        log_file_path=Path(request.log_file_path),
+        cleanup_paths=(Path(request.output_logits_npy_path),),
         python_executable=python_executable,
     )

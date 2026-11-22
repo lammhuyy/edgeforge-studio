@@ -18,6 +18,7 @@ from edgeforge_core.provenance import (
     SAFE_ID_PATTERN,
     SEMVER_PATTERN,
     SHA256_PATTERN,
+    EvaluationReport,
     QuantizedVariantRecord,
     RunStageManifest,
 )
@@ -136,6 +137,51 @@ class QuantizeCliEnvelope(BaseModel):
 
     @model_validator(mode="after")
     def _validate_ok_consistency(self) -> QuantizeCliEnvelope:
+        if self.ok:
+            if self.data is None or self.error is not None:
+                raise ValueError("When ok is True, data must be populated and error must be None")
+        else:
+            if self.data is not None or self.error is None:
+                raise ValueError("When ok is False, data must be None and error must be populated")
+        return self
+
+
+class EvaluateCliData(BaseModel):
+    """Successful payload for edgeforge evaluate --json conforming to core-facade v1.3.0."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    evaluation_path_rel: str = Field(min_length=1)
+    evaluation: EvaluationReport
+    summary_path_rel: str | None = Field(default=None, min_length=1)
+    manifest: RunStageManifest | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if data.get("summary_path_rel") is None:
+            data.pop("summary_path_rel", None)
+        if data.get("manifest") is None:
+            data.pop("manifest", None)
+        return data
+
+
+class EvaluateCliEnvelope(BaseModel):
+    """CLI JSON envelope conforming to contracts/core-facade/schemas/cli-evaluate.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.3.0", pattern=SEMVER_PATTERN)
+    command: Literal["evaluate"] = "evaluate"
+    ok: bool
+    data: EvaluateCliData | None = None
+    error: StructuredError | None = None
+
+    @model_validator(mode="after")
+    def _validate_ok_consistency(self) -> EvaluateCliEnvelope:
         if self.ok:
             if self.data is None or self.error is not None:
                 raise ValueError("When ok is True, data must be populated and error must be None")

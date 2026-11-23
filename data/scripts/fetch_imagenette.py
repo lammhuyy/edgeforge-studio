@@ -83,16 +83,32 @@ def safe_extract_tar(archive_path: Path, dest_dir: Path, *, strip_top_dir: bool 
                 shutil.copyfileobj(src_fh, dst_fh, length=65536)
 
 
+def _has_prepared_splits(dest_dir: Path) -> bool:
+    train_dir = dest_dir / "train"
+    val_dir = dest_dir / "val"
+    meta_file = dest_dir / "dataset_meta.json"
+    if not (train_dir.is_dir() and val_dir.is_dir() and meta_file.is_file()):
+        return False
+    return any(p.is_file() for p in train_dir.rglob("*")) and any(
+        p.is_file() for p in val_dir.rglob("*")
+    )
+
+
 def fetch_imagenette(
     *,
     dest: Path,
     variant: str = "320",
     archive: Path | None = None,
     expected_sha256: str | None = None,
+    force: bool = False,
 ) -> Path:
     """Download/extract Imagenette2 and write dataset_meta.json flagging fallback provenance."""
     url = IMAGENETTE_URLS[variant]
     dest_resolved = dest.resolve()
+
+    if not force and _has_prepared_splits(dest_resolved):
+        print(f"Imagenette2 already prepared at {dest_resolved} (use --force to re-download)")
+        return dest_resolved
 
     with tempfile.TemporaryDirectory(prefix="edgeforge_imagenette_") as tmp_dir_str:
         archive_path = (
@@ -107,6 +123,11 @@ def fetch_imagenette(
                 f"SHA-256 mismatch for {archive_path}: expected {expected_sha256}, got {actual_sha}"
             )
         safe_extract_tar(archive_path, dest_resolved, strip_top_dir=True)
+
+    if not (dest_resolved / "train").is_dir() or not (dest_resolved / "val").is_dir():
+        raise RuntimeError(
+            f"Extracted archive at {dest_resolved} is missing required train/ or val/ splits."
+        )
 
     meta = {
         "name": "imagenette2",
@@ -161,12 +182,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional expected archive SHA-256 hex digest",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Re-download and re-extract even if splits already exist",
+    )
     args = parser.parse_args(argv)
     fetch_imagenette(
         dest=args.dest,
         variant=args.variant,
         archive=args.archive,
         expected_sha256=args.expected_sha256,
+        force=args.force,
     )
     return 0
 

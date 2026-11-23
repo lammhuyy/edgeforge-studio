@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
+import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from tests.conftest import REPO_ROOT
 
@@ -98,3 +102,62 @@ def test_gitignore_blocks_datasets_and_no_dataset_files_exist_in_data_dir() -> N
             if p.is_file() and p.suffix.lower() in FORBIDDEN_DATASET_SUFFIXES
         ]
         assert not offending, f"Dataset binary/archive files found under data/: {offending}"
+
+
+def test_fetch_imagenette_is_idempotent_when_splits_exist(tmp_path: Path) -> None:
+    """fetch_imagenette skips network download when train/val splits and meta already exist."""
+    script_path = SCRIPTS_DIR / "fetch_imagenette.py"
+    spec = importlib.util.spec_from_file_location("fetch_imagenette_mod", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    dest = tmp_path / "imagenette2"
+    (dest / "train" / "n01440764").mkdir(parents=True)
+    (dest / "val" / "n01440764").mkdir(parents=True)
+    (dest / "train" / "n01440764" / "a.jpg").write_bytes(b"train-bytes")
+    (dest / "val" / "n01440764" / "b.jpg").write_bytes(b"val-bytes")
+    (dest / "dataset_meta.json").write_text('{"name": "imagenette2"}\n', encoding="utf-8")
+
+    result = mod.fetch_imagenette(dest=dest)
+    assert result == dest.resolve()
+
+
+def test_setup_venvs_script_syntax_and_datasets_only_linking(tmp_path: Path) -> None:
+    """setup_venvs.sh passes bash -n and --datasets-only links local train/val into target path."""
+    bash_exe = shutil.which("bash") or "/bin/bash"
+    setup_script = REPO_ROOT / "packages" / "core" / "scripts" / "setup_venvs.sh"
+    syntax_res = subprocess.run(  # noqa: S603 - explicit bash executable + repo script
+        [bash_exe, "-n", str(setup_script)],
+        shell=False,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert syntax_res.returncode == 0, syntax_res.stderr
+
+    local_dir = tmp_path / "local_imagenette2"
+    (local_dir / "train" / "n01440764").mkdir(parents=True)
+    (local_dir / "val" / "n01440764").mkdir(parents=True)
+    (local_dir / "train" / "n01440764" / "a.jpg").write_bytes(b"train-bytes")
+    (local_dir / "val" / "n01440764" / "b.jpg").write_bytes(b"val-bytes")
+    (local_dir / "dataset_meta.json").write_text('{"name": "imagenette2"}\n', encoding="utf-8")
+
+    target_link = tmp_path / "linked" / "imagenette2"
+    env = dict(os.environ)
+    env["EDGEFORGE_LOCAL_IMAGENETTE_DIR"] = str(local_dir)
+    env["EDGEFORGE_IMAGENETTE_PATH"] = str(target_link)
+
+    run_res = subprocess.run(  # noqa: S603 - explicit bash executable + repo script
+        [bash_exe, str(setup_script), "--datasets-only"],
+        shell=False,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run_res.returncode == 0, run_res.stderr
+    assert target_link.is_symlink()
+    assert target_link.resolve() == local_dir.resolve()
+    assert (target_link / "train").is_dir()
+    assert (target_link / "val").is_dir()

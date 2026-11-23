@@ -42,6 +42,12 @@ sudo mkdir -p /var/lib/edgeforge/datasets
 sudo ln -sfn "$(pwd)/data/local/imagenette2" /var/lib/edgeforge/datasets/imagenette2
 ```
 
+Or run the one-step setup helper (which also runs automatically at the end of `make setup-envs`, unless `--skip-datasets` or `SKIP_DATASET_SETUP=1` is passed):
+
+```bash
+make setup-datasets
+```
+
 > **Path Alignment**: Curated `packages/core/zoo/models/mobilenetv2_035_96.yaml` expects `/var/lib/edgeforge/datasets/imagenette2` (`train` for calibration, `val` for evaluation). Either pass `--dest /var/lib/edgeforge/datasets/imagenette2` directly, symlink `data/local/imagenette2`, or point a local copy of the zoo manifest (`--zoo-dir`) to `data/local/imagenette2`.
 
 ### Fallback Dataset B: ImageNetV2 (Matched-Frequency 1000-Class Test Set)

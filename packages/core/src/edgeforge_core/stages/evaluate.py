@@ -65,6 +65,11 @@ from edgeforge_core.workers.litert_eval_worker import (
     evaluate_tflite_in_pool,
     resolve_effective_workers,
 )
+from edgeforge_core.zoo.entrypoints import (
+    TEST_FIXTURE_EVAL_ENTRYPOINTS,
+    PyTorchEntrypointError,
+    ensure_pytorch_entrypoint_enabled,
+)
 
 CANONICAL_VARIANT_ORDER: tuple[VariantName, ...] = (
     "fp32",
@@ -72,15 +77,6 @@ CANONICAL_VARIANT_ORDER: tuple[VariantName, ...] = (
     "int8_dynamic",
     "int8_full",
     "int8_full_floatio",
-)
-
-_KNOWN_TINY_ENTRYPOINTS: frozenset[str] = frozenset(
-    {
-        "tiny_cnn_nhwc_test",
-        "leaky_int8_op_test",
-        "broken_quant_params_test",
-        "broken_corr_sanity_test",
-    }
 )
 
 
@@ -395,7 +391,7 @@ def _build_fixture_context_if_applicable(
     weights_path: Path,
 ) -> LitertFixtureContext | None:
     entrypoint_name = manifest.source.entrypoint.split(":")[-1]
-    if rv.is_fixture_artifact and entrypoint_name in _KNOWN_TINY_ENTRYPOINTS:
+    if rv.is_fixture_artifact and entrypoint_name in TEST_FIXTURE_EVAL_ENTRYPOINTS:
         return LitertFixtureContext(
             variant=rv.variant,
             weights_path=str(weights_path),
@@ -613,6 +609,18 @@ def run_evaluate_stage(
                     ),
                 )
             )
+        if manifest.source.framework == "pytorch":
+            try:
+                ensure_pytorch_entrypoint_enabled(manifest.source.entrypoint)
+            except PyTorchEntrypointError as exc:
+                raise EdgeForgeConvertError(
+                    build_stage_failure_error(
+                        stage="evaluate",
+                        message=str(exc),
+                        raw_log=str(exc),
+                        remediation=exc.remediation,
+                    )
+                ) from exc
 
         lock = load_toolchain_lock(toolchain_lock_path)
         git_info = detect_git_provenance(ws_root)

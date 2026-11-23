@@ -38,6 +38,10 @@ from edgeforge_core.store import (
     atomic_write_json,
     compute_sha256,
 )
+from edgeforge_core.zoo.entrypoints import (
+    PyTorchEntrypointError,
+    ensure_pytorch_entrypoint_enabled,
+)
 
 
 def _resolve_weights_path(
@@ -219,6 +223,18 @@ def run_convert_stage(
 
         # ---- Stage 1: source_to_onnx ----
         current_stage = "source_to_onnx"
+        if manifest.source.framework == "pytorch":
+            try:
+                ensure_pytorch_entrypoint_enabled(manifest.source.entrypoint)
+            except PyTorchEntrypointError as exc:
+                raise EdgeForgeConvertError(
+                    build_stage_failure_error(
+                        stage="source_to_onnx",
+                        message=str(exc),
+                        raw_log=str(exc),
+                        remediation=exc.remediation,
+                    )
+                ) from exc
         s1_start = time.monotonic()
         s1_dir = store.stage_dir(manifest.id, active_run_id, "source_to_onnx")
         s1_onnx_dest = s1_dir / f"{manifest.id}.onnx"

@@ -182,8 +182,9 @@ def test_run_torch_eval_worker_forwards_force_cpu_and_maps_error_stage(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """run_torch_eval_worker forwards EDGEFORGE_FORCE_SOURCE_CPU & maps stage->evaluate."""
+    """run_torch_eval_worker forwards allowed env flags & maps stage->evaluate."""
     monkeypatch.setenv("EDGEFORGE_FORCE_SOURCE_CPU", "1")
+    monkeypatch.setenv("EDGEFORGE_DEV_MODELS", "1")
     monkeypatch.setenv("EDGEFORGE_UNRELATED_SECRET", "do-not-leak")
     req = TorchEvalWorkerRequest(
         model_id="tiny_cnn_nhwc_test",
@@ -217,6 +218,7 @@ def test_run_torch_eval_worker_forwards_force_cpu_and_maps_error_stage(
     assert recorded["shell"] is False
     env_passed = recorded["env"]
     assert env_passed["EDGEFORGE_FORCE_SOURCE_CPU"] == "1"
+    assert env_passed["EDGEFORGE_DEV_MODELS"] == "1"
     assert "EDGEFORGE_UNRELATED_SECRET" not in env_passed
 
     def _fake_err_run(cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:

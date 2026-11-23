@@ -4,9 +4,24 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+PYTORCH_ENTRYPOINT_MODULE = "edgeforge_core.zoo.entrypoints"
+DEV_MODELS_ENV_VAR = "EDGEFORGE_DEV_MODELS"
+
+PyTorchModelBuilder = Callable[[Path, int], Any]
+
+
+class PyTorchEntrypointError(ValueError):
+    """Actionable error for disallowed, disabled-dev, or unknown PyTorch entrypoints."""
+
+    def __init__(self, message: str, *, remediation: str) -> None:
+        super().__init__(message)
+        self.remediation = remediation
 
 
 def build_deterministic_tiny_cnn_weights(seed: int = 7) -> dict[str, Any]:
@@ -154,6 +169,8 @@ def eval_tiny_cnn_nhwc(
 def validate_and_filter_mobilenetv2_state_dict(
     model_shapes: dict[str, tuple[int, ...]],
     state_shapes: dict[str, tuple[int, ...]],
+    *,
+    width_mult: float = 0.35,
 ) -> tuple[list[str], list[str]]:
     """Validate MobileNetV2 checkpoint parameter shapes against target architecture."""
     matched_keys: list[str] = []
@@ -175,21 +192,27 @@ def validate_and_filter_mobilenetv2_state_dict(
         sample = "; ".join(mismatched_backbone[:3])
         raise ValueError(
             "Incompatible MobileNetV2 checkpoint architecture (backbone shape mismatch: "
-            f"{sample}). Ensure checkpoint matches width_mult=0.35."
+            f"{sample}). Ensure checkpoint matches width_mult={width_mult}."
         )
     if not matched_keys:
         raise ValueError(
-            "No matching parameter keys found between MobileNetV2 0.35x model and checkpoint."
+            f"No matching parameter keys found between MobileNetV2 {width_mult}x model "
+            "and checkpoint."
         )
     return matched_keys, skipped_classifier_keys
 
 
-def mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
-    """Construct PyTorch MobileNetV2 (width_mult=0.35) for 96x96 classification."""
+def _build_mobilenetv2(
+    weights_path: Path,
+    *,
+    width_mult: float,
+    num_classes: int,
+) -> Any:
+    """Construct PyTorch MobileNetV2 for a configured width multiplier and load weights."""
     import torch
     import torchvision.models as tv_models
 
-    model = tv_models.mobilenet_v2(weights=None, width_mult=0.35, num_classes=num_classes)
+    model = tv_models.mobilenet_v2(weights=None, width_mult=width_mult, num_classes=num_classes)
     state = torch.load(weights_path, map_location="cpu", weights_only=True)
     if isinstance(state, dict) and "state_dict" in state:
         state = state["state_dict"]
@@ -205,7 +228,9 @@ def mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
         if hasattr(v, "shape")
     }
     matched_keys, skipped_classifier = validate_and_filter_mobilenetv2_state_dict(
-        model_shapes, state_shapes
+        model_shapes,
+        state_shapes,
+        width_mult=width_mult,
     )
     filtered = {k: normalized_state[k] for k in matched_keys}
     strict_load = (not skipped_classifier) and (len(matched_keys) == len(model_state))
@@ -214,7 +239,17 @@ def mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
     return model
 
 
+def mobilenetv2_035_96(weights_path: Path, num_classes: int = 10) -> Any:
+    """Construct PyTorch MobileNetV2 (width_mult=0.35) for 96x96 classification."""
+    return _build_mobilenetv2(weights_path, width_mult=0.35, num_classes=num_classes)
+
+
 build_mobilenetv2_035_96 = mobilenetv2_035_96
+
+
+def mobilenetv2_100_224(weights_path: Path, num_classes: int = 1000) -> Any:
+    """Construct PyTorch MobileNetV2 (width_mult=1.0) for 224x224 dev/test classification."""
+    return _build_mobilenetv2(weights_path, width_mult=1.0, num_classes=num_classes)
 
 
 def build_tiny_cnn_torch_module(weights_path: Path) -> Any:
@@ -250,6 +285,126 @@ def build_tiny_cnn_torch_module(weights_path: Path) -> Any:
 leaky_int8_op_test = build_tiny_cnn_torch_module
 broken_quant_params_test = build_tiny_cnn_torch_module
 broken_corr_sanity_test = build_tiny_cnn_torch_module
+
+
+def _build_tiny_cnn_builder(weights_path: Path, _num_classes: int) -> Any:
+    return build_tiny_cnn_torch_module(weights_path)
+
+
+CURATED_PYTORCH_ENTRYPOINTS: dict[str, PyTorchModelBuilder] = {
+    "mobilenetv2_035_96": mobilenetv2_035_96,
+}
+
+DEV_PYTORCH_ENTRYPOINTS: dict[str, PyTorchModelBuilder] = {
+    "mobilenetv2_100_224": mobilenetv2_100_224,
+}
+
+TEST_FIXTURE_EVAL_ENTRYPOINTS: frozenset[str] = frozenset(
+    {
+        "tiny_cnn_nhwc_test",
+        "leaky_int8_op_test",
+        "broken_quant_params_test",
+        "broken_corr_sanity_test",
+    }
+)
+
+TEST_FIXTURE_EXPORT_ENTRYPOINTS: frozenset[str] = TEST_FIXTURE_EVAL_ENTRYPOINTS | frozenset(
+    {
+        "broken_tflite_op_test",
+        "broken_parity_mismatch_test",
+        "broken_nan_output_test",
+    }
+)
+
+
+def dev_models_enabled() -> bool:
+    """Return True when opt-in dev/debug/test models are enabled via environment."""
+    return os.environ.get(DEV_MODELS_ENV_VAR, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _parse_allowlisted_entrypoint(entrypoint: str) -> str:
+    if ":" not in entrypoint:
+        raise PyTorchEntrypointError(
+            (
+                f"Disallowed PyTorch entrypoint {entrypoint!r}: expected "
+                f"'{PYTORCH_ENTRYPOINT_MODULE}:<name>'."
+            ),
+            remediation=(
+                f"Use an allowlisted entrypoint in '{PYTORCH_ENTRYPOINT_MODULE}:<name>' "
+                "(curated or DEV_PYTORCH_ENTRYPOINTS with EDGEFORGE_DEV_MODELS=1)."
+            ),
+        )
+    module_name, symbol_name = entrypoint.split(":", 1)
+    if module_name != PYTORCH_ENTRYPOINT_MODULE or not symbol_name or ":" in symbol_name:
+        raise PyTorchEntrypointError(
+            (
+                f"Disallowed PyTorch entrypoint {entrypoint!r}: only allowlisted entrypoints in "
+                f"'{PYTORCH_ENTRYPOINT_MODULE}:<name>' are permitted."
+            ),
+            remediation=(
+                "Register the model builder in edgeforge_core.zoo.entrypoints "
+                "and reference it as 'edgeforge_core.zoo.entrypoints:<name>' "
+                "(see packages/core/zoo/README.md)."
+            ),
+        )
+    return symbol_name
+
+
+def ensure_pytorch_entrypoint_enabled(
+    entrypoint: str,
+    *,
+    allow_dev: bool | None = None,
+) -> None:
+    """Reject dev-only PyTorch entrypoints when EDGEFORGE_DEV_MODELS=1 is not enabled."""
+    if ":" not in entrypoint:
+        return
+    module_name, symbol_name = entrypoint.split(":", 1)
+    if module_name != PYTORCH_ENTRYPOINT_MODULE or symbol_name not in DEV_PYTORCH_ENTRYPOINTS:
+        return
+    enabled = dev_models_enabled() if allow_dev is None else allow_dev
+    if not enabled:
+        raise PyTorchEntrypointError(
+            (
+                f"PyTorch entrypoint {entrypoint!r} is a dev/debug/test-only model "
+                "and is disabled by default."
+            ),
+            remediation=(
+                f"Set {DEV_MODELS_ENV_VAR}=1 to enable dev/debug/test models "
+                "(local development/testing only; see packages/core/zoo/README.md)."
+            ),
+        )
+
+
+def resolve_pytorch_entrypoint(
+    entrypoint: str,
+    *,
+    purpose: Literal["export", "eval"] = "export",
+    allow_dev: bool | None = None,
+) -> PyTorchModelBuilder:
+    """Resolve an allowlisted PyTorch entrypoint from the curated, fixture, or dev registry."""
+    symbol_name = _parse_allowlisted_entrypoint(entrypoint)
+    if symbol_name in CURATED_PYTORCH_ENTRYPOINTS:
+        return CURATED_PYTORCH_ENTRYPOINTS[symbol_name]
+
+    fixture_set = (
+        TEST_FIXTURE_EXPORT_ENTRYPOINTS if purpose == "export" else TEST_FIXTURE_EVAL_ENTRYPOINTS
+    )
+    if symbol_name in fixture_set:
+        return _build_tiny_cnn_builder
+
+    if symbol_name in DEV_PYTORCH_ENTRYPOINTS:
+        ensure_pytorch_entrypoint_enabled(entrypoint, allow_dev=allow_dev)
+        return DEV_PYTORCH_ENTRYPOINTS[symbol_name]
+
+    curated_str = ", ".join(sorted(CURATED_PYTORCH_ENTRYPOINTS))
+    raise PyTorchEntrypointError(
+        f"Unknown PyTorch entrypoint {entrypoint!r}",
+        remediation=(
+            f"Use a curated entrypoint ({curated_str}) or register a dev/test builder in "
+            f"DEV_PYTORCH_ENTRYPOINTS with {DEV_MODELS_ENV_VAR}=1 "
+            "(see packages/core/zoo/README.md)."
+        ),
+    )
 
 
 def compute_parity_stats(

@@ -18,19 +18,12 @@ from edgeforge_core.provenance import utc_now_iso
 from edgeforge_core.stages.runner import TorchEvalWorkerRequest, WorkerJsonLineEvent
 from edgeforge_core.workers import redirect_framework_io, seed_worker_rngs
 from edgeforge_core.zoo.entrypoints import (
-    build_tiny_cnn_torch_module,
+    TEST_FIXTURE_EVAL_ENTRYPOINTS,
+    PyTorchEntrypointError,
+    ensure_pytorch_entrypoint_enabled,
     eval_tiny_cnn_nchw,
     load_tiny_cnn_weights,
-    mobilenetv2_035_96,
-)
-
-_KNOWN_TINY_ENTRYPOINTS: frozenset[str] = frozenset(
-    {
-        "tiny_cnn_nhwc_test",
-        "leaky_int8_op_test",
-        "broken_quant_params_test",
-        "broken_corr_sanity_test",
-    }
+    resolve_pytorch_entrypoint,
 )
 
 
@@ -125,9 +118,10 @@ def _run_torch_eval(
     log_path: Path,
 ) -> int:
     seed_worker_rngs(req.seed, torch_mod=torch_mod)
-    entrypoint_name = req.entrypoint.split(":")[-1]
-    if entrypoint_name != "mobilenetv2_035_96" and entrypoint_name not in _KNOWN_TINY_ENTRYPOINTS:
-        msg = f"Unknown PyTorch evaluation entrypoint {req.entrypoint!r}"
+    try:
+        builder = resolve_pytorch_entrypoint(req.entrypoint, purpose="eval")
+    except PyTorchEntrypointError as exc:
+        msg = str(exc)
         _append_log(log_path, msg)
         _emit(
             "error",
@@ -135,7 +129,7 @@ def _run_torch_eval(
                 "op_name_if_known": None,
                 "message": msg,
                 "log_excerpt": msg,
-                "remediation": "Ensure manifest source.entrypoint maps to a supported zoo model.",
+                "remediation": exc.remediation,
             },
         )
         return 1
@@ -163,10 +157,7 @@ def _run_torch_eval(
     )
     t0 = time.monotonic()
     with redirect_framework_io(log_path):
-        if entrypoint_name == "mobilenetv2_035_96":
-            model = mobilenetv2_035_96(Path(req.weights_path), num_classes=req.num_classes)
-        else:
-            model = build_tiny_cnn_torch_module(Path(req.weights_path))
+        model = builder(Path(req.weights_path), req.num_classes)
         model.eval()
         model.to(device)
 
@@ -220,7 +211,22 @@ def main(argv: list[str] | None = None) -> int:
         if loaded is not None:
             torch_mod, tv_mod = loaded
             return _run_torch_eval(req, torch_mod, tv_mod, log_path)
-        if entrypoint_name in _KNOWN_TINY_ENTRYPOINTS:
+        try:
+            ensure_pytorch_entrypoint_enabled(req.entrypoint)
+        except PyTorchEntrypointError as exc:
+            msg = str(exc)
+            _append_log(log_path, msg)
+            _emit(
+                "error",
+                {
+                    "op_name_if_known": None,
+                    "message": msg,
+                    "log_excerpt": msg,
+                    "remediation": exc.remediation,
+                },
+            )
+            return 1
+        if entrypoint_name in TEST_FIXTURE_EVAL_ENTRYPOINTS:
             return _run_fixture_eval(req, log_path)
         msg = (
             f"torch-export dependencies (torch, torchvision) are not installed "

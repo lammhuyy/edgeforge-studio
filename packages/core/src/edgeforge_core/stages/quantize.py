@@ -53,6 +53,10 @@ from edgeforge_core.tflite_flatbuffer import (
     primary_offending_float_op,
     verify_quantized_tflite,
 )
+from edgeforge_core.zoo.entrypoints import (
+    PyTorchEntrypointError,
+    ensure_pytorch_entrypoint_enabled,
+)
 
 SUPPORTED_QUANTIZE_MODES: tuple[QuantizeMode, ...] = (
     "fp16",
@@ -430,6 +434,18 @@ def run_quantize_stage(
 
     try:
         manifest, manifest_path = load_zoo_model_by_id(model_id, zoo_dir=zoo_root)
+        if manifest.source.framework == "pytorch":
+            try:
+                ensure_pytorch_entrypoint_enabled(manifest.source.entrypoint)
+            except PyTorchEntrypointError as exc:
+                raise EdgeForgeConvertError(
+                    build_stage_failure_error(
+                        stage="quantize",
+                        message=str(exc),
+                        raw_log=str(exc),
+                        remediation=exc.remediation,
+                    )
+                ) from exc
         lock = load_toolchain_lock(toolchain_lock_path)
         git_info = detect_git_provenance(ws_root)
         requested_modes = _resolve_requested_modes(modes, manifest)

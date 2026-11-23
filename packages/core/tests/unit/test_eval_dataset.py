@@ -657,3 +657,84 @@ def test_prepare_imagenet1k_subset_script_loads_cleanly_as_primary_dataset(
     assert bundle.provenance.fallback_label is None
     assert bundle.provenance.sample_count == 20
     assert bundle.samples_nhwc.shape == (20, 16, 16, 3)
+
+
+def test_prepare_evaluation_dataset_resolves_imagenette_wnids_for_imagenet1k_labels(
+    tiny_cnn_evaluate_env: TinyCnnEvaluateWorkspace,
+    tmp_path: Path,
+) -> None:
+    """Imagenette2 WNID directories map accurately into 1,000-class ImageNet-1k label spellings."""
+    expected_index_by_wnid: dict[str, int] = {
+        "n01440764": 0,
+        "n02102040": 217,
+        "n02979186": 482,
+        "n03000684": 491,
+        "n03028079": 497,
+        "n03394916": 566,
+        "n03417042": 569,
+        "n03425413": 571,
+        "n03445777": 574,
+        "n03888257": 701,
+    }
+    imagenet1k_labels = [f"class_{i}" for i in range(1000)]
+    imagenet1k_labels[0] = "tench"
+    imagenet1k_labels[217] = "English springer"
+    imagenet1k_labels[482] = "cassette player"
+    imagenet1k_labels[491] = "chain saw"
+    imagenet1k_labels[497] = "church"
+    imagenet1k_labels[566] = "French horn"
+    imagenet1k_labels[569] = "garbage truck"
+    imagenet1k_labels[571] = "gas pump"
+    imagenet1k_labels[574] = "golf ball"
+    imagenet1k_labels[701] = "parachute"
+
+    ds_root = tmp_path / "imagenette2_1k"
+    create_synthetic_dataset_split(
+        ds_root / "train", count=12, seed=7, prefix="cal", write_index=True
+    )
+    create_labeled_imagefolder_split(
+        ds_root / "val",
+        class_names=sorted(expected_index_by_wnid.keys()),
+        samples_per_class=1,
+        seed=77,
+    )
+    (ds_root / "dataset_meta.json").write_text(
+        json.dumps(
+            {
+                "name": "imagenette2",
+                "is_fallback_dataset": True,
+                "wnid_to_label": {
+                    "n01440764": "tench",
+                    "n02102040": "springer",
+                    "n02979186": "cassette_player",
+                    "n03000684": "chain_saw",
+                    "n03028079": "church",
+                    "n03394916": "french_horn",
+                    "n03417042": "garbage_truck",
+                    "n03425413": "gas_pump",
+                    "n03445777": "golf_ball",
+                    "n03888257": "parachute",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    manifest = load_zoo_manifest(
+        _write_custom_manifest(
+            zoo_dir=tmp_path / "zoo",
+            model_id="imagenette_im1k_labels",
+            weights_path=tiny_cnn_evaluate_env.base.weights_path,
+            calibration_path=ds_root,
+            evaluation_path=ds_root,
+            calibration_count=12,
+            evaluation_count=len(expected_index_by_wnid),
+            labels=imagenet1k_labels,
+        )
+    )
+
+    bundle = prepare_evaluation_dataset(manifest, dest_npy_path=tmp_path / "im1k_wnid.npy")
+    assert len(bundle.selected_samples) == len(expected_index_by_wnid)
+    for rec in bundle.selected_samples:
+        wnid = Path(rec.path).parent.name
+        assert rec.label == expected_index_by_wnid[wnid]
+    assert set(bundle.labels.tolist()) == set(expected_index_by_wnid.values())

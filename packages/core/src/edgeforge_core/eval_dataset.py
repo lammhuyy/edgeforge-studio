@@ -39,6 +39,19 @@ IMAGENETTE_WNID_TO_LABEL: dict[str, str] = {
     "n03888257": "parachute",
 }
 
+IMAGENETTE_WNID_LABEL_ALIASES: dict[str, tuple[str, ...]] = {
+    "n01440764": ("tench",),
+    "n02102040": ("springer", "English springer"),
+    "n02979186": ("cassette_player", "cassette player"),
+    "n03000684": ("chain_saw", "chain saw"),
+    "n03028079": ("church",),
+    "n03394916": ("french_horn", "French horn"),
+    "n03417042": ("garbage_truck", "garbage truck"),
+    "n03425413": ("gas_pump", "gas pump"),
+    "n03445777": ("golf_ball", "golf ball"),
+    "n03888257": ("parachute",),
+}
+
 
 class LabeledEvalSample(BaseModel):
     """Individual labeled evaluation sample tracked for disjointness and evaluation."""
@@ -198,6 +211,9 @@ def _resolve_label_value(
 ) -> int:
     num_classes = manifest.output.num_classes
     label_to_idx = {name: idx for idx, name in enumerate(manifest.output.labels)}
+    lower_label_to_idx: dict[str, int] = {}
+    for idx, name in enumerate(manifest.output.labels):
+        lower_label_to_idx.setdefault(name.lower(), idx)
     class_to_idx: dict[str, int] = {}
     wnid_to_label: dict[str, str] = {}
     if meta is not None:
@@ -236,10 +252,15 @@ def _resolve_label_value(
             return label_to_idx[wnid_to_label[key]]
         if key in label_to_idx:
             return label_to_idx[key]
-        if key in IMAGENETTE_WNID_TO_LABEL:
-            mapped_name = IMAGENETTE_WNID_TO_LABEL[key]
-            if mapped_name in label_to_idx:
-                return label_to_idx[mapped_name]
+        if key in IMAGENETTE_WNID_LABEL_ALIASES:
+            aliases = IMAGENETTE_WNID_LABEL_ALIASES[key]
+            for alias in aliases:
+                if alias in label_to_idx:
+                    return label_to_idx[alias]
+            for alias in aliases:
+                lower_alias = alias.lower()
+                if lower_alias in lower_label_to_idx:
+                    return lower_label_to_idx[lower_alias]
         if key.isdigit():
             idx = int(key)
             if 0 <= idx < num_classes:

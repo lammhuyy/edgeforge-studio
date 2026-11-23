@@ -34,6 +34,7 @@ FORBIDDEN_DATASET_SUFFIXES = frozenset(
         ".npz",
     }
 )
+_IGNORED_DATA_STAGING_DIRS = frozenset({"local", "raw", "downloads"})
 
 
 def test_data_readme_documents_datasets_scripts_and_path_alignment() -> None:
@@ -96,12 +97,41 @@ def test_gitignore_blocks_datasets_and_no_dataset_files_exist_in_data_dir() -> N
         assert pattern in gitignore_text, f".gitignore missing dataset rule {pattern!r}"
 
     if DATA_DIR.is_dir():
-        offending = [
-            p.relative_to(REPO_ROOT).as_posix()
-            for p in DATA_DIR.rglob("*")
-            if p.is_file() and p.suffix.lower() in FORBIDDEN_DATASET_SUFFIXES
+        offending: list[str] = []
+        for child in DATA_DIR.iterdir():
+            if child.name in _IGNORED_DATA_STAGING_DIRS:
+                continue
+            if child.is_file() and child.suffix.lower() in FORBIDDEN_DATASET_SUFFIXES:
+                offending.append(child.relative_to(REPO_ROOT).as_posix())
+            elif child.is_dir():
+                offending.extend(
+                    p.relative_to(REPO_ROOT).as_posix()
+                    for p in child.rglob("*")
+                    if p.is_file() and p.suffix.lower() in FORBIDDEN_DATASET_SUFFIXES
+                )
+        assert not offending, (
+            f"Dataset binary/archive files found outside gitignored staging dirs: {offending}"
+        )
+
+    git_exe = shutil.which("git")
+    if git_exe is not None and (REPO_ROOT / ".git").exists():
+        tracked_res = subprocess.run(  # noqa: S603 - explicit git executable + fixed args
+            [git_exe, "ls-files", "--", "data"],
+            cwd=REPO_ROOT,
+            shell=False,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert tracked_res.returncode == 0, tracked_res.stderr
+        tracked_blobs = [
+            rel
+            for rel in tracked_res.stdout.splitlines()
+            if rel and Path(rel).suffix.lower() in FORBIDDEN_DATASET_SUFFIXES
         ]
-        assert not offending, f"Dataset binary/archive files found under data/: {offending}"
+        assert not tracked_blobs, (
+            f"Tracked dataset binary/archive files found under data/: {tracked_blobs}"
+        )
 
 
 def test_fetch_imagenette_is_idempotent_when_splits_exist(tmp_path: Path) -> None:

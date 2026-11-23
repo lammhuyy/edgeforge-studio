@@ -19,11 +19,13 @@ from edgeforge_core.stages.runner import StageWorkerRequest, WorkerJsonLineEvent
 from edgeforge_core.store import atomic_write_bytes, atomic_write_json
 from edgeforge_core.workers import redirect_framework_io, seed_worker_rngs
 from edgeforge_core.zoo.entrypoints import (
-    build_tiny_cnn_torch_module,
+    TEST_FIXTURE_EXPORT_ENTRYPOINTS,
+    PyTorchEntrypointError,
     compute_parity_stats,
+    ensure_pytorch_entrypoint_enabled,
     eval_tiny_cnn_nchw,
     load_tiny_cnn_weights,
-    mobilenetv2_035_96,
+    resolve_pytorch_entrypoint,
 )
 
 
@@ -179,19 +181,20 @@ def _run_torch_export(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_
     if entrypoint_name == "broken_unsupported_op_test":
         return _run_fixture_export(req, log_path)
 
-    known_tiny_entrypoints = (
-        "tiny_cnn_nhwc_test",
-        "broken_tflite_op_test",
-        "broken_parity_mismatch_test",
-        "broken_nan_output_test",
-        "leaky_int8_op_test",
-        "broken_quant_params_test",
-        "broken_corr_sanity_test",
-    )
-    if entrypoint_name != "mobilenetv2_035_96" and entrypoint_name not in known_tiny_entrypoints:
-        msg = f"Unknown PyTorch entrypoint {req.entrypoint!r}"
+    try:
+        builder = resolve_pytorch_entrypoint(req.entrypoint, purpose="export")
+    except PyTorchEntrypointError as exc:
+        msg = str(exc)
         _append_log(log_path, msg)
-        _emit("error", {"op_name_if_known": None, "message": msg, "log_excerpt": msg})
+        _emit(
+            "error",
+            {
+                "op_name_if_known": None,
+                "message": msg,
+                "log_excerpt": msg,
+                "remediation": exc.remediation,
+            },
+        )
         return 1
 
     import numpy as np
@@ -211,10 +214,7 @@ def _run_torch_export(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_
         {"message": "Exporting PyTorch model to ONNX and running onnx.checker"},
     )
     with redirect_framework_io(log_path):
-        if entrypoint_name == "mobilenetv2_035_96":
-            model = mobilenetv2_035_96(Path(req.weights_path), num_classes=req.num_classes)
-        else:
-            model = build_tiny_cnn_torch_module(Path(req.weights_path))
+        model = builder(Path(req.weights_path), req.num_classes)
         dummy = torch.from_numpy(samples_src[:1])
         try:
             torch.onnx.export(
@@ -323,16 +323,22 @@ def main(argv: list[str] | None = None) -> int:
         entrypoint_name = req.entrypoint.split(":")[-1]
         if stack is not None:
             return _run_torch_export(req, stack, log_path)
-        if entrypoint_name in (
-            "tiny_cnn_nhwc_test",
-            "broken_unsupported_op_test",
-            "broken_tflite_op_test",
-            "broken_parity_mismatch_test",
-            "broken_nan_output_test",
-            "leaky_int8_op_test",
-            "broken_quant_params_test",
-            "broken_corr_sanity_test",
-        ):
+        try:
+            ensure_pytorch_entrypoint_enabled(req.entrypoint)
+        except PyTorchEntrypointError as exc:
+            msg = str(exc)
+            _append_log(log_path, msg)
+            _emit(
+                "error",
+                {
+                    "op_name_if_known": None,
+                    "message": msg,
+                    "log_excerpt": msg,
+                    "remediation": exc.remediation,
+                },
+            )
+            return 1
+        if entrypoint_name in (TEST_FIXTURE_EXPORT_ENTRYPOINTS | {"broken_unsupported_op_test"}):
             return _run_fixture_export(req, log_path)
         msg = (
             f"torch-export dependencies (torch, onnx, onnxruntime) are not installed "

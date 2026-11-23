@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Any
 
 from referencing import Registry
 
 from edgeforge_core.stages.convert import run_convert_stage
-from tests.conftest import TinyCnnWorkspace, validate_against_contract_schema
+from edgeforge_core.stages.evaluate import run_evaluate_stage
+from edgeforge_core.stages.quantize import run_quantize_stage
+from tests.conftest import (
+    TinyCnnEvaluateWorkspace,
+    TinyCnnQuantizeWorkspace,
+    TinyCnnWorkspace,
+    validate_against_contract_schema,
+)
 
 
 def test_convert_emits_valid_run_record_manifests(
@@ -80,3 +88,157 @@ def test_convert_emits_valid_run_record_manifests(
             "output_hashes_matched": True,
             "mismatched_files": [],
         }
+
+
+def test_quantize_emits_valid_run_record_manifests(
+    tiny_cnn_quantize_env: TinyCnnQuantizeWorkspace,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Per-mode quantize_* and aggregate quantize manifests conform to run-record v1.2.0."""
+    ws = tiny_cnn_quantize_env.base
+    conv = run_convert_stage(
+        ws.model_id,
+        run_id="run_q_contract_001",
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+    )
+    assert conv.ok is True, conv.error
+
+    modes = ["fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
+    q_env = run_quantize_stage(
+        ws.model_id,
+        modes=modes,
+        run_id="run_q_contract_001",
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+    )
+    assert q_env.ok is True, q_env.error
+    assert q_env.data is not None
+
+    for mode in modes:
+        stage_name = f"quantize_{mode}"
+        manifest_file = (
+            ws.artifacts_dir / ws.model_id / "run_q_contract_001" / stage_name / "manifest.json"
+        )
+        assert manifest_file.is_file(), f"Missing manifest for {stage_name}"
+        payload = json.loads(manifest_file.read_text(encoding="utf-8"))
+        validate_against_contract_schema(
+            payload,
+            "run-record/schemas/manifest.schema.json",
+            contracts_registry,
+        )
+        assert payload["stage"] == stage_name
+        assert payload["seed"] == 42
+        assert payload["duration_sec"] >= 0.0
+        assert "python" in payload["tool_versions"]
+        assert len(payload["variants"]) == 1
+        variant = payload["variants"][0]
+        assert variant["variant"] == mode
+        assert variant["compression_ratio"] > 0.0
+        assert isinstance(variant["mcu_deployable"], bool)
+        reason = variant["mcu_deployable_reason"]
+        assert isinstance(reason, str) and reason
+
+    agg_file = ws.artifacts_dir / ws.model_id / "run_q_contract_001" / "quantize" / "manifest.json"
+    assert agg_file.is_file()
+    agg_payload = json.loads(agg_file.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        agg_payload,
+        "run-record/schemas/manifest.schema.json",
+        contracts_registry,
+    )
+    assert agg_payload["stage"] == "quantize"
+    assert "python" in agg_payload["tool_versions"]
+    assert [v["variant"] for v in agg_payload["variants"]] == modes
+
+
+def test_evaluate_emits_valid_run_record_evaluation_and_manifest(
+    tiny_cnn_evaluate_env: TinyCnnEvaluateWorkspace,
+    contracts_registry: Registry[Any],
+) -> None:
+    """evaluate emits evaluation.json and manifest.json conforming to run-record v1.3.0."""
+    ws = tiny_cnn_evaluate_env.base
+    run_id = "run_eval_contract_001"
+    conv = run_convert_stage(
+        ws.model_id,
+        run_id=run_id,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+        tf_python=sys.executable,
+    )
+    assert conv.ok is True, conv.error
+
+    quant = run_quantize_stage(
+        ws.model_id,
+        modes=["fp16", "int8_dynamic", "int8_full"],
+        run_id=run_id,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        tf_python=sys.executable,
+    )
+    assert quant.ok is True, quant.error
+
+    ev = run_evaluate_stage(
+        ws.model_id,
+        run_id=run_id,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+    )
+    assert ev.ok is True, ev.error
+    assert ev.data is not None
+
+    eval_dir = ws.artifacts_dir / ws.model_id / run_id / "evaluate"
+    eval_file = eval_dir / "evaluation.json"
+    manifest_file = eval_dir / "manifest.json"
+    summary_file = eval_dir / "summary.md"
+    assert eval_file.is_file()
+    assert manifest_file.is_file()
+    assert summary_file.is_file()
+
+    eval_payload = json.loads(eval_file.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        eval_payload,
+        "run-record/schemas/evaluation.schema.json",
+        contracts_registry,
+    )
+    assert eval_payload["schema_version"] == "1.3.0"
+    assert eval_payload["execution_device"] == "cpu"
+    assert eval_payload["dataset_provenance"]["is_fallback_dataset"] is True
+    assert eval_payload["dataset_provenance"]["fallback_label"]
+    assert eval_payload["dataset_provenance"]["seed"] == 42
+    assert len(eval_payload["dataset_provenance"]["dataset_sha256"]) == 64
+    assert eval_payload["conversion_loss"]["source_execution_device"] in ("cuda", "cpu")
+    assert "top1" in eval_payload["conversion_loss"]["source_metrics"]
+    assert "top5" in eval_payload["conversion_loss"]["source_metrics"]
+    assert [v["variant"] for v in eval_payload["variants"]] == [
+        "fp32",
+        "fp16",
+        "int8_dynamic",
+        "int8_full",
+    ]
+    for item in eval_payload["variants"]:
+        assert "top1" in item["metrics"]
+        assert "top5" in item["metrics"]
+
+    manifest_payload = json.loads(manifest_file.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        manifest_payload,
+        "run-record/schemas/manifest.schema.json",
+        contracts_registry,
+    )
+    assert manifest_payload["schema_version"] == "1.3.0"
+    assert manifest_payload["stage"] == "evaluate"
+    assert "python" in manifest_payload["tool_versions"]
+    output_names = {out["name"] for out in manifest_payload["outputs"]}
+    assert {"evaluation_json", "evaluation_summary"}.issubset(output_names)

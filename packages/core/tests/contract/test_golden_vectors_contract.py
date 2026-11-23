@@ -17,10 +17,18 @@ from edgeforge_core.preprocess import (
     preprocess_image_hwc,
     preprocess_manifest_image,
 )
+from edgeforge_core.quantize_math import (
+    dequantize_affine,
+    load_golden_quantize_vector,
+    quantize_affine_int8,
+)
 from tests.conftest import CONTRACTS_ROOT, validate_against_contract_schema
 
 GOLDEN_PREPROCESS_FIXTURES = sorted(
     (CONTRACTS_ROOT / "golden-vectors" / "fixtures" / "valid").glob("preprocess-vector--*.json")
+)
+GOLDEN_QUANTIZE_FIXTURES = sorted(
+    (CONTRACTS_ROOT / "golden-vectors" / "fixtures" / "valid").glob("quantize-vector--*.json")
 )
 
 
@@ -198,3 +206,31 @@ def test_preprocess_supports_resize_and_color_modes() -> None:
         target_width=2,
     )
     assert _tensor_shape(gray_out) == [1, 2, 2, 1]
+
+
+@pytest.mark.parametrize("vector_path", GOLDEN_QUANTIZE_FIXTURES, ids=lambda p: p.name)
+def test_affine_quantize_matches_golden_vectors(
+    vector_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Affine float-to-INT8 quantization matches every golden quantize-vector exactly."""
+    raw = json.loads(vector_path.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        raw,
+        "golden-vectors/schemas/quantize-vector.schema.json",
+        contracts_registry,
+    )
+    vector = load_golden_quantize_vector(vector_path)
+    actual = quantize_affine_int8(
+        vector.input_float,
+        scale=vector.scale,
+        zero_point=vector.zero_point,
+        rounding_mode=vector.rounding_mode,
+    )
+    assert actual == vector.expected_int8
+
+    # Verify round-trip dequantization is finite and matches (q - zp) * scale
+    deq = dequantize_affine(actual, scale=vector.scale, zero_point=vector.zero_point)
+    assert len(deq) == len(actual)
+    for q_val, d_val in zip(actual, deq, strict=True):
+        assert d_val == pytest.approx((q_val - vector.zero_point) * vector.scale)

@@ -70,6 +70,19 @@ def seed_worker_rngs(seed: int, *, torch_mod: Any = None, tf_mod: Any = None) ->
         np_mod.random.seed(seed)
     if torch_mod is not None:
         torch_mod.manual_seed(seed)
+        cuda_mod = getattr(torch_mod, "cuda", None)
+        if (
+            cuda_mod is not None
+            and callable(getattr(cuda_mod, "is_available", None))
+            and cuda_mod.is_available()
+            and callable(getattr(cuda_mod, "manual_seed_all", None))
+        ):
+            cuda_mod.manual_seed_all(seed)
+        backends_mod = getattr(torch_mod, "backends", None)
+        cudnn_mod = getattr(backends_mod, "cudnn", None)
+        if cudnn_mod is not None:
+            cudnn_mod.deterministic = True
+            cudnn_mod.benchmark = False
         if hasattr(torch_mod, "set_num_threads"):
             torch_mod.set_num_threads(1)
         if hasattr(torch_mod, "use_deterministic_algorithms"):

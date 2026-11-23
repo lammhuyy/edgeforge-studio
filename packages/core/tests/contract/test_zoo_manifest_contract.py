@@ -117,3 +117,49 @@ def test_curated_mobilenetv2_and_keras_manifest_conform(
     )
     m_keras = load_zoo_manifest(keras_yaml)
     assert m_keras.source.framework == "keras"
+
+
+def test_zoo_manifest_v120_quantization_policy_and_floatio(
+    tmp_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """zoo-manifest v1.2.0 supports int8_full_floatio, leak_policy, and correlation_min."""
+    policy_fixture = (
+        ZOO_CONTRACT_DIR / "fixtures" / "valid" / "model-manifest--quantize-policy.yaml"
+    )
+    manifest = load_zoo_manifest(policy_fixture)
+    assert "int8_full_floatio" in manifest.quantization.default_modes
+    assert manifest.quantization.leak_policy == "fail"
+    assert manifest.quantization.correlation_min == 0.92
+
+    # Default values when omitted in v1.1.0 manifests
+    legacy_fixture = ZOO_CONTRACT_DIR / "fixtures" / "valid" / "model-manifest--parity-atol.yaml"
+    legacy = load_zoo_manifest(legacy_fixture)
+    assert legacy.quantization.leak_policy == "flag"
+    assert legacy.quantization.correlation_min == 0.90
+
+    # Invalid correlation_min (> 1.0) and invalid leak_policy fail both schema & loader
+    raw = yaml.safe_load(policy_fixture.read_text(encoding="utf-8"))
+    raw["quantization"]["correlation_min"] = 1.25
+    bad_corr_path = tmp_path / "bad_corr.yaml"
+    bad_corr_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    with pytest.raises(EdgeForgeConvertError) as exc_corr:
+        load_zoo_manifest(bad_corr_path)
+    assert exc_corr.value.structured_error.stage == "zoo"
+    assert "correlation_min" in exc_corr.value.structured_error.message
+
+    raw["quantization"]["correlation_min"] = 0.9
+    raw["quantization"]["leak_policy"] = "ignore"
+    bad_policy_path = tmp_path / "bad_policy.yaml"
+    bad_policy_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    with pytest.raises(EdgeForgeConvertError) as exc_pol:
+        load_zoo_manifest(bad_policy_path)
+    assert exc_pol.value.structured_error.stage == "zoo"
+    assert "leak_policy" in exc_pol.value.structured_error.message
+
+    # Ensure valid policy fixture also validates against contract schema directly
+    validate_against_contract_schema(
+        yaml.safe_load(policy_fixture.read_text(encoding="utf-8")),
+        "zoo-manifest/schemas/model-manifest.schema.json",
+        contracts_registry,
+    )

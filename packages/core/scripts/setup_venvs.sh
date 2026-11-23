@@ -3,10 +3,29 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CORE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_ROOT="$(cd "$CORE_DIR/../.." && pwd)"
 LOCK_FILE="${TOOLCHAIN_LOCK:-$CORE_DIR/toolchain.lock}"
 VENVS_DIR="${VENVS_DIR:-$CORE_DIR/.venvs}"
 
 export PATH="$HOME/.local/bin:$PATH"
+
+DATASETS_ONLY=0
+SKIP_DATASETS="${SKIP_DATASET_SETUP:-0}"
+
+for arg in "$@"; do
+  case "$arg" in
+    --datasets-only)
+      DATASETS_ONLY=1
+      ;;
+    --skip-datasets)
+      SKIP_DATASETS=1
+      ;;
+    *)
+      echo "Usage: $0 [--datasets-only | --skip-datasets]" >&2
+      exit 1
+      ;;
+  esac
+done
 
 if [[ ! -f "$LOCK_FILE" ]]; then
   echo "ERROR: toolchain.lock not found at $LOCK_FILE" >&2
@@ -74,10 +93,76 @@ verify_env_imports() {
   fi
 }
 
+verify_core_litert() {
+  local default_py="$REPO_ROOT/.venv/bin/python"
+  local core_py="${EDGEFORGE_CORE_PYTHON:-}"
+  if [[ -z "$core_py" ]]; then
+    if [[ -x "$default_py" ]]; then
+      core_py="$default_py"
+    else
+      core_py="$(command -v python3)"
+    fi
+  fi
+  if "$core_py" -c "import ai_edge_litert.interpreter as litert; import importlib.metadata as m; print(f'core litert ok: ai-edge-litert={m.version(\"ai-edge-litert\")} (CPU-only, no full TensorFlow)')" 2>/dev/null; then
+    return 0
+  fi
+  echo "WARN: ai-edge-litert not yet installed in core Python ($core_py). Install packages/core (pip install -e packages/core) to enable CPU LiteRT evaluation." >&2
+}
+
+prepare_imagenette_dataset() {
+  local manifest_path="${EDGEFORGE_IMAGENETTE_PATH:-/var/lib/edgeforge/datasets/imagenette2}"
+  local local_dir="${EDGEFORGE_LOCAL_IMAGENETTE_DIR:-$REPO_ROOT/data/local/imagenette2}"
+  local fetch_script="$REPO_ROOT/data/scripts/fetch_imagenette.py"
+
+  if [[ -d "$manifest_path/train" && -d "$manifest_path/val" ]]; then
+    echo "==> Imagenette2 dataset already ready at $manifest_path"
+    return 0
+  fi
+
+  echo "==> Preparing Imagenette2 dataset at $local_dir"
+  python3 "$fetch_script" --dest "$local_dir"
+
+  if [[ "$local_dir" == "$manifest_path" ]]; then
+    return 0
+  fi
+
+  local parent_dir
+  parent_dir="$(dirname "$manifest_path")"
+  if mkdir -p "$parent_dir" 2>/dev/null && [[ -w "$parent_dir" ]]; then
+    ln -sfn "$local_dir" "$manifest_path"
+    echo "==> Linked $manifest_path -> $local_dir"
+  elif command -v sudo >/dev/null 2>&1; then
+    echo "==> Linking $manifest_path -> $local_dir (requires sudo)"
+    sudo mkdir -p "$parent_dir"
+    sudo ln -sfn "$local_dir" "$manifest_path"
+  else
+    echo "ERROR: Cannot create $parent_dir without sudo. Run manually:" >&2
+    echo "  sudo mkdir -p \"$parent_dir\" && sudo ln -sfn \"$local_dir\" \"$manifest_path\"" >&2
+    return 1
+  fi
+
+  if [[ ! -d "$manifest_path/train" || ! -d "$manifest_path/val" ]]; then
+    echo "ERROR: Expected Imagenette2 splits not found under $manifest_path" >&2
+    return 1
+  fi
+  echo "==> Imagenette2 dataset ready at $manifest_path"
+}
+
+if [[ "$DATASETS_ONLY" == "1" ]]; then
+  prepare_imagenette_dataset
+  exit 0
+fi
+
 provision_env "torch-export"
 verify_env_imports "torch-export"
 
 provision_env "tf-convert"
 verify_env_imports "tf-convert"
+
+verify_core_litert
+
+if [[ "$SKIP_DATASETS" != "1" ]]; then
+  prepare_imagenette_dataset
+fi
 
 echo "==> Done. Isolated worker environments ready under $VENVS_DIR"

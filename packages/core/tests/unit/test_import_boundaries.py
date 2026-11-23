@@ -27,10 +27,26 @@ FORBIDDEN_ORCHESTRATOR_ML_MODULES = {
     "torchvision",
     "ultralytics",
     "tensorflow",
+    "ai_edge_litert",
+    "tflite_runtime",
+    "tf_lite",
     "onnx2tf",
     "onnx",
     "onnxruntime",
 }
+
+REQUIRED_TF_FREE_QUANTIZE_MODULES = (
+    "tflite_flatbuffer.py",
+    "calibration.py",
+    "quantize_math.py",
+    "stages/quantize.py",
+)
+
+REQUIRED_TF_FREE_EVALUATE_MODULES = (
+    "eval_metrics.py",
+    "eval_dataset.py",
+    "stages/evaluate.py",
+)
 
 
 def _imported_top_modules(tree: ast.AST) -> set[str]:
@@ -54,15 +70,43 @@ def test_no_web_or_cross_component_imports() -> None:
 
 
 def test_heavy_frameworks_isolated_from_core_orchestrator() -> None:
-    """Core orchestrator modules must never import PyTorch, TensorFlow, ONNX, or onnx2tf."""
+    """Core modules must never import PyTorch, TensorFlow, LiteRT, ONNX, or onnx2tf."""
+    scanned: set[str] = set()
     for py_file in sorted(SRC_ROOT.rglob("*.py")):
         rel = py_file.relative_to(SRC_ROOT).as_posix()
         if rel.startswith("workers/") or rel.startswith("zoo/"):
             continue
+        scanned.add(rel)
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
         imported = _imported_top_modules(tree)
         violations = sorted(imported & FORBIDDEN_ORCHESTRATOR_ML_MODULES)
         assert not violations, f"Heavy ML framework imported in core module {rel}: {violations}"
+
+    required_modules = (
+        *REQUIRED_TF_FREE_QUANTIZE_MODULES,
+        *REQUIRED_TF_FREE_EVALUATE_MODULES,
+    )
+    for required_rel in required_modules:
+        assert required_rel in scanned, (
+            f"Expected TF/LiteRT-free module not scanned: {required_rel}"
+        )
+
+
+def test_litert_worker_imports_litert_lazily_not_at_module_top_level() -> None:
+    """litert_eval_worker must only import ai_edge_litert lazily inside spawned workers."""
+    worker_file = SRC_ROOT / "workers" / "litert_eval_worker.py"
+    tree = ast.parse(worker_file.read_text(encoding="utf-8"), filename=str(worker_file))
+    top_level_imports: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                top_level_imports.add(alias.name.split(".")[0])
+        elif isinstance(stmt, ast.ImportFrom) and stmt.module:
+            top_level_imports.add(stmt.module.split(".")[0])
+    violations = sorted(top_level_imports & FORBIDDEN_ORCHESTRATOR_ML_MODULES)
+    assert not violations, (
+        f"Top-level ML framework import forbidden in {worker_file.name}: {violations}"
+    )
 
 
 def test_subprocess_calls_enforce_shell_false() -> None:

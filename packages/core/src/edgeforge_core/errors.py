@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 from edgeforge_core.provenance import (
     SAFE_ID_PATTERN,
     SEMVER_PATTERN,
     SHA256_PATTERN,
+    EvaluationReport,
+    QuantizedVariantRecord,
     RunStageManifest,
 )
 
@@ -20,6 +29,10 @@ ErrorStage = Literal[
     "onnx_to_tflite_fp32",
     "convert",
     "quantize",
+    "quantize_fp16",
+    "quantize_int8_dynamic",
+    "quantize_int8_full",
+    "quantize_int8_full_floatio",
     "evaluate",
     "profile",
     "export",
@@ -35,6 +48,10 @@ _OP_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"Exporting\s+the\s+operator\s+([A-Za-z0-9_.:-]+)\s+to\s+ONNX"),
     re.compile(r"builtin=([A-Z0-9_]+)"),
     re.compile(r"TFLITE_CUSTOM_OP\s*[:=]?\s*([A-Za-z0-9_.:-]+)"),
+    re.compile(r"Didn't find op for builtin opcode '([A-Z0-9_]+)'"),
+    re.compile(r"Quantization not yet supported for op:\s*'?([A-Za-z0-9_.:-]+)'?"),
+    re.compile(r"operator\s+([A-Z][A-Z0-9_.:-]+)\s+(?:is not supported|failed)"),
+    re.compile(r"float\s+operators?\s*[:=]?\s*\[?['\"]?([A-Z][A-Z0-9_.:-]+)"),
 )
 
 
@@ -43,7 +60,7 @@ class StructuredError(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: str = Field(default="1.1.0", pattern=SEMVER_PATTERN)
+    schema_version: str = Field(default="1.2.0", pattern=SEMVER_PATTERN)
     stage: ErrorStage
     op_name_if_known: str | None = None
     message: str = Field(min_length=1)
@@ -77,6 +94,94 @@ class ConvertCliEnvelope(BaseModel):
 
     @model_validator(mode="after")
     def _validate_ok_consistency(self) -> ConvertCliEnvelope:
+        if self.ok:
+            if self.data is None or self.error is not None:
+                raise ValueError("When ok is True, data must be populated and error must be None")
+        else:
+            if self.data is not None or self.error is None:
+                raise ValueError("When ok is False, data must be None and error must be populated")
+        return self
+
+
+class QuantizeCliData(BaseModel):
+    """Successful payload for edgeforge quantize --json."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    model_id: str = Field(pattern=SAFE_ID_PATTERN)
+    run_id: str = Field(pattern=SAFE_ID_PATTERN)
+    variants: list[QuantizedVariantRecord] = Field(min_length=1)
+    manifest: RunStageManifest | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_manifest(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if data.get("manifest") is None:
+            data.pop("manifest", None)
+        return data
+
+
+class QuantizeCliEnvelope(BaseModel):
+    """CLI JSON envelope conforming to contracts/core-facade/schemas/cli-quantize.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.2.0", pattern=SEMVER_PATTERN)
+    command: Literal["quantize"] = "quantize"
+    ok: bool
+    data: QuantizeCliData | None = None
+    error: StructuredError | None = None
+
+    @model_validator(mode="after")
+    def _validate_ok_consistency(self) -> QuantizeCliEnvelope:
+        if self.ok:
+            if self.data is None or self.error is not None:
+                raise ValueError("When ok is True, data must be populated and error must be None")
+        else:
+            if self.data is not None or self.error is None:
+                raise ValueError("When ok is False, data must be None and error must be populated")
+        return self
+
+
+class EvaluateCliData(BaseModel):
+    """Successful payload for edgeforge evaluate --json conforming to core-facade v1.3.0."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    evaluation_path_rel: str = Field(min_length=1)
+    evaluation: EvaluationReport
+    summary_path_rel: str | None = Field(default=None, min_length=1)
+    manifest: RunStageManifest | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if data.get("summary_path_rel") is None:
+            data.pop("summary_path_rel", None)
+        if data.get("manifest") is None:
+            data.pop("manifest", None)
+        return data
+
+
+class EvaluateCliEnvelope(BaseModel):
+    """CLI JSON envelope conforming to contracts/core-facade/schemas/cli-evaluate.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.3.0", pattern=SEMVER_PATTERN)
+    command: Literal["evaluate"] = "evaluate"
+    ok: bool
+    data: EvaluateCliData | None = None
+    error: StructuredError | None = None
+
+    @model_validator(mode="after")
+    def _validate_ok_consistency(self) -> EvaluateCliEnvelope:
         if self.ok:
             if self.data is None or self.error is not None:
                 raise ValueError("When ok is True, data must be populated and error must be None")

@@ -196,12 +196,17 @@ def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_pa
         )
         return 1
 
+    import shutil
+
     import numpy as np
 
     onnx_path = Path(req.input_artifact_path or "").resolve()
     out_tflite_path = Path(req.output_artifact_path).resolve()
     work_dir = (out_tflite_path.parent / "onnx2tf_work").resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
+    # Copy input ONNX into scratch work_dir so onnx2tf cannot mutate immutable stage-1 artifacts.
+    work_onnx_path = work_dir / onnx_path.name
+    shutil.copyfile(onnx_path, work_onnx_path)
 
     # Provide onnx2tf's default calibration test tensor locally so conversion stays 100% offline.
     calib_path = work_dir / "calibration_image_sample_data_20x128x128x3_float32.npy"
@@ -216,7 +221,7 @@ def _run_tf_convert(req: StageWorkerRequest, stack: tuple[Any, Any, Any], log_pa
         os.chdir(work_dir)
         try:
             onnx2tf.convert(
-                input_onnx_file_path=str(onnx_path),
+                input_onnx_file_path=str(work_onnx_path),
                 output_folder_path=str(work_dir),
                 batch_size=int(req.input_shape_nhwc[0]),
                 non_verbose=True,

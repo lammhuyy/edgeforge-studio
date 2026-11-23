@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -14,8 +15,15 @@ from pydantic import ValidationError
 from edgeforge_core import __version__ as CORE_VERSION
 from edgeforge_core.errors import EdgeForgeConvertError, build_stage_failure_error
 from edgeforge_core.manifest import list_zoo_manifests
-from edgeforge_core.provenance import load_toolchain_lock
+from edgeforge_core.provenance import (
+    PACKAGE_ROOT,
+    SAFE_ID_PATTERN,
+    EvaluationReport,
+    load_toolchain_lock,
+)
 from edgeforge_core.stages.convert import run_convert_stage
+from edgeforge_core.stages.evaluate import run_evaluate_stage
+from edgeforge_core.stages.quantize import run_quantize_stage
 from edgeforge_core.stages.runner import resolve_worker_python
 
 
@@ -28,13 +36,15 @@ def run_stage(
     targets: list[str] | None = None,
     seed: int = 42,
     force: bool = False,
+    calibration_count: int | None = None,
+    workers: int | None = None,
     workspace_root: Path | None = None,
     zoo_root: Path | None = None,
     artifacts_root: Path | None = None,
     toolchain_lock_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run a single edgeforge_core pipeline stage and return a contract-compliant envelope."""
-    _ = (modes, targets)
+    _ = targets
     if stage == "convert":
         envelope = run_convert_stage(
             model_id,
@@ -48,18 +58,44 @@ def run_stage(
         )
         return envelope.model_dump(mode="json")
 
+    if stage == "quantize":
+        q_envelope = run_quantize_stage(
+            model_id,
+            modes=modes,
+            run_id=run_id,
+            seed=seed,
+            force=force,
+            calibration_count=calibration_count,
+            workspace_root=workspace_root,
+            zoo_root=zoo_root,
+            artifacts_root=artifacts_root,
+            toolchain_lock_path=toolchain_lock_path,
+        )
+        return q_envelope.model_dump(mode="json")
+
+    if stage == "evaluate":
+        ev_envelope = run_evaluate_stage(
+            model_id,
+            run_id=run_id,
+            workers=workers,
+            force=force,
+            workspace_root=workspace_root,
+            zoo_root=zoo_root,
+            artifacts_root=artifacts_root,
+            toolchain_lock_path=toolchain_lock_path,
+        )
+        return ev_envelope.model_dump(mode="json")
+
     err = build_stage_failure_error(
         stage="convert",
-        message=(
-            f"Unsupported or unimplemented stage {stage!r} in edgeforge_core 001-convert-zoo-fp32."
-        ),
+        message=f"Unsupported or unimplemented stage {stage!r}.",
         remediation=(
-            "Run stage='convert' for FP32 conversion; "
+            "Supported stages are 'convert', 'quantize', and 'evaluate'; "
             "downstream stages are implemented in subsequent features."
         ),
     )
     return {
-        "schema_version": "1.1.0",
+        "schema_version": "1.3.0",
         "command": "convert",
         "ok": False,
         "data": None,
@@ -179,17 +215,43 @@ def doctor(*, toolchain_lock_path: Path | None = None) -> dict[str, Any]:
     }
 
 
-def get_evaluation(model_id: str, run_id: str) -> dict[str, Any]:
-    """Return structured error noting evaluate stage artifacts are outside convert feature scope."""
-    raise EdgeForgeConvertError(
-        build_stage_failure_error(
-            stage="evaluate",
-            message=f"Evaluation report not found for {model_id}/{run_id}.",
-            remediation=(
-                "Run the evaluate stage once implemented before requesting evaluation.json."
-            ),
+def get_evaluation(
+    model_id: str,
+    run_id: str,
+    *,
+    artifacts_root: Path | None = None,
+) -> dict[str, Any]:
+    """Load and validate evaluation.json for model_id/run_id per run-record v1.3.0."""
+    if not re.match(SAFE_ID_PATTERN, model_id) or not re.match(SAFE_ID_PATTERN, run_id):
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="evaluate",
+                message=f"Invalid model_id={model_id!r} or run_id={run_id!r}.",
+                remediation="Provide safe alphanumeric model_id and run_id identifiers.",
+            )
         )
-    )
+    art_root = (artifacts_root or (PACKAGE_ROOT / "artifacts")).resolve()
+    eval_path = art_root / model_id / run_id / "evaluate" / "evaluation.json"
+    if not eval_path.is_file():
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="evaluate",
+                message=f"Evaluation report not found for {model_id}/{run_id}.",
+                remediation=f"Run `edgeforge evaluate {model_id} --run {run_id}` first.",
+            )
+        )
+    try:
+        report = EvaluationReport.model_validate_json(eval_path.read_text(encoding="utf-8"))
+    except (OSError, ValidationError, ValueError) as exc:
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="evaluate",
+                message=f"Invalid evaluation.json for {model_id}/{run_id}: {exc}",
+                raw_log=str(exc),
+                remediation=f"Re-run `edgeforge evaluate {model_id} --run {run_id} --force`.",
+            )
+        ) from exc
+    return report.model_dump(mode="json")
 
 
 def get_profile(model_id: str, run_id: str, variant: str) -> dict[str, Any]:

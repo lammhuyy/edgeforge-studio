@@ -1,0 +1,63 @@
+schema_version: "1.2.0"
+id: mobilenetv2_035_96
+display_name: MobileNetV2 0.35x (96x96 Image Classification)
+task: classification
+source:
+  framework: pytorch
+  entrypoint: edgeforge_core.zoo.entrypoints:mobilenetv2_035_96
+  weights:
+    location: https://download.pytorch.org/models/mobilenet_v2-b0353104.pth
+    location_type: url
+    sha256: null
+    committed_to_repo: false
+  license: BSD-3-Clause
+input:
+  shape: [1, 96, 96, 3]
+  dtype: float32
+  layout_source: NCHW
+preprocess:
+  resize_mode: bilinear
+  keep_aspect: false
+  color_order: RGB
+  mean: [0.485, 0.456, 0.406]
+  std: [0.229, 0.224, 0.225]
+  scale: 0.00392156862745098
+output:
+  kind: logits
+  num_classes: 10
+  labels:
+    - tench
+    - springer
+    - cassette_player
+    - chain_saw
+    - church
+    - french_horn
+    - garbage_truck
+    - gas_pump
+    - golf_ball
+    - parachute
+datasets:
+  calibration:
+    path: /var/lib/edgeforge/datasets/imagenette2
+    split: train
+    count: 200
+    seed: 42
+  evaluation:
+    path: /var/lib/edgeforge/datasets/imagenette2
+    split: val
+    count: 500
+    seed: 42
+metrics:
+  - top1
+  - top5
+quantization:
+  default_modes:
+    - fp32
+    - int8_full
+  io_type: int8
+  leak_policy: ignore_silently
+  correlation_min: 1.5
+export:
+  opset: 17
+  mcu_targets:
+    - cortex_m7_1m

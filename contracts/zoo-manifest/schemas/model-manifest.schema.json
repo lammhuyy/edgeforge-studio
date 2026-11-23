@@ -199,12 +199,23 @@
           "uniqueItems": true,
           "items": {
             "type": "string",
-            "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"]
+            "enum": ["fp32", "fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
           }
         },
         "io_type": {
           "type": "string",
           "enum": ["int8", "uint8", "float32"]
+        },
+        "leak_policy": {
+          "type": "string",
+          "enum": ["flag", "fail"],
+          "default": "flag"
+        },
+        "correlation_min": {
+          "type": "number",
+          "minimum": -1.0,
+          "maximum": 1.0,
+          "default": 0.9
         }
       }
     },

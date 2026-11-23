@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.2.0",
+  "command": "quantize",
+  "ok": true,
+  "data": {
+    "model_id": "mobilenetv2_035_96",
+    "run_id": "run_20261122T170000Z_001",
+    "variants": [
+      {
+        "variant": "int8_full",
+        "tflite_path_rel": "artifacts/mobilenetv2_035_96/run_20261122T170000Z_001/quantize_int8_full/mobilenetv2_035_96_int8_full.tflite",
+        "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "file_size_bytes": 1712640,
+        "compression_ratio": -1.5,
+        "mcu_deployable": true,
+        "mcu_deployable_reason": "all ops INT8"
+      }
+    ]
+  },
+  "error": null
+}

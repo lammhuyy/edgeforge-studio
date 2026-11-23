@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.3.0",
+  "command": "evaluate",
+  "ok": true,
+  "data": {
+    "evaluation_path_rel": "artifacts/mobilenetv2_035_96/run_20261122T210000Z_001/evaluate/evaluation.json",
+    "summary_path_rel": "artifacts/mobilenetv2_035_96/run_20261122T210000Z_001/evaluate/summary.md",
+    "evaluation": {
+      "schema_version": "1.3.0",
+      "model_id": "mobilenetv2_035_96",
+      "run_id": "run_20261122T210000Z_001",
+      "task": "classification",
+      "execution_device": "cpu",
+      "dataset_provenance": {
+        "name": "imagenette2",
+        "split": "val",
+        "sample_count": 500,
+        "is_fallback_dataset": true,
+        "fallback_label": "Fallback dataset: Imagenette2 validation split (10-class subset of ImageNet)",
+        "seed": 42,
+        "dataset_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "conversion_loss": {
+        "source_framework": "pytorch",
+        "metric_name": "top1",
+        "source_fp32_value": 84.2,
+        "tflite_fp32_value": 84.0,
+        "absolute_drop_pp": 0.2,
+        "relative_drop_pct": 0.2375,
+        "source_execution_device": "cuda",
+        "source_eval_wall_time_sec": 0.42,
+        "source_metrics": {
+          "top1": 84.2,
+          "top5": 98.4
+        }
+      },
+      "variants": [
+        {
+          "variant": "fp32",
+          "model_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "metrics": { "top1": 84.0, "top5": 98.2 },
+          "primary_metric_name": "top1",
+          "quantization_loss": {
+            "baseline_variant": "fp32",
+            "absolute_drop_pp": 0.0,
+            "relative_drop_pct": 0.0
+          },
+          "file_size_bytes": 6524928,
+          "compression_ratio": 1.0,
+          "eval_wall_time_sec": 4.15,
+          "mcu_deployable": false,
+          "mcu_deployable_reason": "FP32 baseline uses floating-point weights and activations"
+        },
+        {
+          "variant": "int8_full",
+          "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "metrics": { "top1": 82.8, "top5": 97.6 },
+          "primary_metric_name": "top1",
+          "quantization_loss": {
+            "baseline_variant": "fp32",
+            "absolute_drop_pp": 1.2,
+            "relative_drop_pct": 1.4286
+          },
+          "file_size_bytes": 1712640,
+          "compression_ratio": 3.8099,
+          "eval_wall_time_sec": 3.12,
+          "mcu_deployable": true,
+          "mcu_deployable_reason": "all ops INT8"
+        }
+      ]
+    },
+    "manifest": {
+      "schema_version": "1.3.0",
+      "model_id": "mobilenetv2_035_96",
+      "run_id": "run_20261122T210000Z_001",
+      "stage": "evaluate",
+      "inputs": [
+        {
+          "name": "fp32_tflite",
+          "path_rel": "artifacts/mobilenetv2_035_96/run_20261122T210000Z_001/convert/mobilenetv2_035_96_fp32.tflite",
+          "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "size_bytes": 6524928
+        }
+      ],
+      "outputs": [
+        {
+          "name": "evaluation_json",
+          "path_rel": "artifacts/mobilenetv2_035_96/run_20261122T210000Z_001/evaluate/evaluation.json",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "size_bytes": 2418
+        },
+        {
+          "name": "evaluation_summary",
+          "path_rel": "artifacts/mobilenetv2_035_96/run_20261122T210000Z_001/evaluate/summary.md",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size_bytes": 964
+        }
+      ],
+      "tool_versions": {
+        "edgeforge_core": "0.1.0",
+        "python": "3.11.10",
+        "ai-edge-litert": "1.2.0",
+        "torch": "2.4.1"
+      },
+      "parameters": {
+        "execution_device": "cpu",
+        "source_execution_device": "cuda",
+        "workers": 4,
+        "cache_hit": false
+      },
+      "seed": 42,
+      "git": {
+        "commit_sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+        "dirty": false
+      },
+      "timestamp_utc": "2026-11-22T21:00:30Z",
+      "duration_sec": 7.69,
+      "rerun_comparison": null
+    }
+  },
+  "error": null
+}

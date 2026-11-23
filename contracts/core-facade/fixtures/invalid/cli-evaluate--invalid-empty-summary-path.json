@@ -1,0 +1,50 @@
+{
+  "schema_version": "1.3.0",
+  "command": "evaluate",
+  "ok": true,
+  "data": {
+    "evaluation_path_rel": "artifacts/mobilenetv2_035_96/run_20261122T210000Z_001/evaluate/evaluation.json",
+    "summary_path_rel": "",
+    "evaluation": {
+      "schema_version": "1.3.0",
+      "model_id": "mobilenetv2_035_96",
+      "run_id": "run_20261122T210000Z_001",
+      "task": "classification",
+      "execution_device": "cpu",
+      "dataset_provenance": {
+        "name": "imagenette2",
+        "split": "val",
+        "sample_count": 500,
+        "is_fallback_dataset": true,
+        "fallback_label": "Fallback dataset: Imagenette2 validation split"
+      },
+      "conversion_loss": {
+        "source_framework": "pytorch",
+        "metric_name": "top1",
+        "source_fp32_value": 84.2,
+        "tflite_fp32_value": 84.0,
+        "absolute_drop_pp": 0.2,
+        "relative_drop_pct": 0.2375
+      },
+      "variants": [
+        {
+          "variant": "fp32",
+          "model_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "metrics": { "top1": 84.0, "top5": 98.2 },
+          "primary_metric_name": "top1",
+          "quantization_loss": {
+            "baseline_variant": "fp32",
+            "absolute_drop_pp": 0.0,
+            "relative_drop_pct": 0.0
+          },
+          "file_size_bytes": 6524928,
+          "compression_ratio": 1.0,
+          "eval_wall_time_sec": 4.15,
+          "mcu_deployable": false,
+          "mcu_deployable_reason": "FP32 baseline uses floating-point weights and activations"
+        }
+      ]
+    }
+  },
+  "error": null
+}

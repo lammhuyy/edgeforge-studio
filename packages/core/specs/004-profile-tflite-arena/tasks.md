@@ -129,7 +129,7 @@ description: "Dependency-ordered task list for statically parsing a .tflite file
 
 **Independent Test**: Optional manual/non-CI validation (`python3 scripts/validate_arena_tflm.py --output artifacts/tflm_arena_validation.json` when a TFLite Micro runtime/binary is available locally), producing raw JSON comparing static `lower_bound` and `planned_estimate` against actual TFLM arena usage for >=2 small models.
 
-- [ ] T023 [US4] Implement optional, cuttable P3 empirical validation script (`packages/core/scripts/validate_arena_tflm.py`, excluded from default CI and core package dependencies) that runs `inspect_tflite_flatbuffer` + `estimate_tensor_arena` alongside a local TFLite Micro arena-size measurement runner on at least two small `.tflite` models, records raw static-vs-TFLM bytes and signed/absolute percentage errors in JSON (honestly reporting error even if outside +/-15%, or exiting gracefully with clear setup instructions when TFLM harness binaries are unavailable), and update `../../docs/ARENA_ESTIMATOR.md` to cite the script and observed/pending JSON provenance
+- [X] T023 [US4] Implement optional, cuttable P3 empirical validation script (`packages/core/scripts/validate_arena_tflm.py`, excluded from default CI and core package dependencies) that runs `inspect_tflite_flatbuffer` + `estimate_tensor_arena` alongside a local TFLite Micro arena-size measurement runner on at least two small `.tflite` models, records raw static-vs-TFLM bytes and signed/absolute percentage errors in JSON (honestly reporting error even if outside +/-15%, or exiting gracefully with clear setup instructions when TFLM harness binaries are unavailable), and update `../../docs/ARENA_ESTIMATOR.md` to cite the script and observed/pending JSON provenance
 
 ---
 
@@ -137,8 +137,8 @@ description: "Dependency-ordered task list for statically parsing a .tflite file
 
 **Purpose**: Lock down AST import boundaries and strict-typing coverage across all new source/test files and execute the full validation suite end-to-end.
 
-- [ ] T024 [P] Extend `packages/core/tests/unit/test_import_boundaries.py` to add `arena_estimator.py`, `profile_report.py`, `stages/profile.py`, and all `_tflite_schema/*.py` modules to the TensorFlow/LiteRT/Torch/ONNX-forbidden audit list and verify complete strict type annotations (`from __future__ import annotations`, parameter and return annotations) across all new `src/` and `tests/` files
-- [ ] T025 Execute all repository and package validation gates per [quickstart.md](quickstart.md) (`make contracts-check` at repository root, `ruff check src tests`, `ruff format --check src tests`, `mypy --strict src tests`, and `pytest -m "not slow and not gpu and not hardware"` in `packages/core`) and verify clean headless CLI smoke output on a synthetic `.tflite` fixture
+- [X] T024 [P] Extend `packages/core/tests/unit/test_import_boundaries.py` to add `arena_estimator.py`, `profile_report.py`, `stages/profile.py`, and all `_tflite_schema/*.py` modules to the TensorFlow/LiteRT/Torch/ONNX-forbidden audit list and verify complete strict type annotations (`from __future__ import annotations`, parameter and return annotations) across all new `src/` and `tests/` files
+- [X] T025 Execute all repository and package validation gates per [quickstart.md](quickstart.md) (`make contracts-check` at repository root, `ruff check src tests`, `ruff format --check src tests`, `mypy --strict src tests`, and `pytest -m "not slow and not gpu and not hardware"` in `packages/core`) and verify clean headless CLI smoke output on a synthetic `.tflite` fixture
 
 ---
 

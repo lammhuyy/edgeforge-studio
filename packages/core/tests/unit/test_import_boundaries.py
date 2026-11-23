@@ -48,6 +48,22 @@ REQUIRED_TF_FREE_EVALUATE_MODULES = (
     "stages/evaluate.py",
 )
 
+REQUIRED_TF_FREE_PROFILE_MODULES = (
+    "tflite_flatbuffer.py",
+    "arena_estimator.py",
+    "profile_report.py",
+    "stages/profile.py",
+)
+
+REQUIRED_STRICT_TYPED_PROFILE_TESTS = (
+    "fixtures/tflite_graphs.py",
+    "unit/test_arena_estimator.py",
+    "unit/test_profile_no_tensorflow.py",
+    "unit/test_profile_report.py",
+    "integration/test_profile_cli.py",
+    "integration/test_profile_converted_model.py",
+)
+
 
 def _imported_top_modules(tree: ast.AST) -> set[str]:
     names: set[str] = set()
@@ -85,11 +101,26 @@ def test_heavy_frameworks_isolated_from_core_orchestrator() -> None:
     required_modules = (
         *REQUIRED_TF_FREE_QUANTIZE_MODULES,
         *REQUIRED_TF_FREE_EVALUATE_MODULES,
+        *REQUIRED_TF_FREE_PROFILE_MODULES,
     )
     for required_rel in required_modules:
         assert required_rel in scanned, (
             f"Expected TF/LiteRT-free module not scanned: {required_rel}"
         )
+
+    schema_files = sorted((SRC_ROOT / "_tflite_schema").glob("*.py"))
+    assert len(schema_files) >= 10, f"Expected vendored _tflite_schema modules, got {schema_files}"
+    schema_rels = {f.relative_to(SRC_ROOT).as_posix() for f in schema_files}
+    for expected_schema in (
+        "_tflite_schema/__init__.py",
+        "_tflite_schema/Model.py",
+        "_tflite_schema/SubGraph.py",
+        "_tflite_schema/Operator.py",
+        "_tflite_schema/Tensor.py",
+    ):
+        assert expected_schema in schema_rels
+    for schema_rel in sorted(schema_rels):
+        assert schema_rel in scanned, f"Expected TF-free schema module not scanned: {schema_rel}"
 
 
 def test_litert_worker_imports_litert_lazily_not_at_module_top_level() -> None:
@@ -135,10 +166,16 @@ def test_subprocess_calls_enforce_shell_false() -> None:
 
 def test_strict_type_annotations_across_src_and_tests() -> None:
     """Every module and function under src/ and tests/ carries complete type annotations."""
+    scanned_src: set[str] = set()
+    scanned_tests: set[str] = set()
     for root in (SRC_ROOT, TESTS_ROOT):
         for py_file in sorted(root.rglob("*.py")):
             if py_file.name == "__init__.py" and py_file.parent == TESTS_ROOT:
                 continue
+            if root == SRC_ROOT:
+                scanned_src.add(py_file.relative_to(SRC_ROOT).as_posix())
+            else:
+                scanned_tests.add(py_file.relative_to(TESTS_ROOT).as_posix())
             source = py_file.read_text(encoding="utf-8")
             assert "from __future__ import annotations" in source, (
                 f"Missing future annotations import in {py_file}"
@@ -165,3 +202,17 @@ def test_strict_type_annotations_across_src_and_tests() -> None:
                             f"Missing type annotation for arg {arg.arg!r} "
                             f"in {node.name} ({py_file}:{node.lineno})"
                         )
+
+    for required_src in REQUIRED_TF_FREE_PROFILE_MODULES:
+        assert required_src in scanned_src, (
+            f"Missing strict-typed profile src module: {required_src}"
+        )
+    schema_rels = {
+        f.relative_to(SRC_ROOT).as_posix()
+        for f in sorted((SRC_ROOT / "_tflite_schema").glob("*.py"))
+    }
+    assert schema_rels.issubset(scanned_src)
+    for required_test in REQUIRED_STRICT_TYPED_PROFILE_TESTS:
+        assert required_test in scanned_tests, (
+            f"Missing strict-typed profile test module: {required_test}"
+        )

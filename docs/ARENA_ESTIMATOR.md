@@ -155,6 +155,20 @@ Multiply-Accumulate operations (`MACs`) and Floating-Point / Arithmetic Operatio
 
 ## 8. Empirical TFLite Micro Validation (Optional / Cuttable P3)
 
-Empirical calibration against real TFLite Micro arena allocations is intentionally isolated in the optional standalone script `packages/core/scripts/validate_arena_tflm.py` (User Story 4, lowest priority). When executed against local TFLite Micro harnesses for small models, raw measured arena bytes and actual signed/absolute percentage discrepancies vs. `lower_bound` and `planned_estimate` are recorded directly in JSON and cited here—even when actual error falls outside `+/-15%` due to interpreter or backend scratch overhead.
+Empirical calibration against real TFLite Micro arena allocations is intentionally isolated in the optional standalone script [`packages/core/scripts/validate_arena_tflm.py`](../packages/core/scripts/validate_arena_tflm.py) (User Story 4, lowest priority, excluded from default CI and core package dependencies):
 
-- **Current Status**: *Pending optional P3 empirical benchmark run (User Stories 1–3 static deliverables complete).*
+```bash
+cd packages/core
+python3 scripts/validate_arena_tflm.py --output artifacts/tflm_arena_validation.json
+# Or point explicitly at a compiled local TFLite Micro arena probe binary:
+python3 scripts/validate_arena_tflm.py --tflm-binary /path/to/tflm_arena_probe --output artifacts/tflm_arena_validation.json
+```
+
+When executed against local TFLite Micro harnesses for at least two small models (or using its two built-in synthetic `.tflite` models `small_int8_cnn_16x16` and `small_int8_residual_mlp`), the script writes atomic JSON recording:
+- `lower_bound_bytes`, `packed_activation_bytes`, `overhead_bytes`, and `planned_estimate_bytes`
+- `measured_tflm_arena_bytes` reported by TFLite Micro
+- `error_metrics` (`planned_error_bytes`, `planned_signed_error_pct`, `planned_abs_error_pct`, `lower_bound_signed_error_pct`, `lower_bound_abs_error_pct`, `within_15pct_band`)
+
+If an observed error falls outside the `+/-15%` target band, the script and documentation preserve the raw percentage error honestly and explain contributing runtime causes (such as `MicroInterpreter` state, allocator headers, or backend kernel scratch buffers) without tuning away honesty or substituting TensorFlow/LiteRT numbers.
+
+- **Current Environment Status**: `status: "tflm_harness_unavailable"` — neither the `tflite_micro` Python runtime nor a native `tflm_arena_probe` / `tflite_micro_benchmark` binary is installed in this environment, so live TFLM arena measurements remain pending rather than fabricated; running the command above generates the provenance JSON with setup instructions cleanly.

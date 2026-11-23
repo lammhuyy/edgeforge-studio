@@ -19,6 +19,7 @@ from edgeforge_core.provenance import (
     SEMVER_PATTERN,
     SHA256_PATTERN,
     EvaluationReport,
+    ProfileReport,
     QuantizedVariantRecord,
     RunStageManifest,
 )
@@ -182,6 +183,48 @@ class EvaluateCliEnvelope(BaseModel):
 
     @model_validator(mode="after")
     def _validate_ok_consistency(self) -> EvaluateCliEnvelope:
+        if self.ok:
+            if self.data is None or self.error is not None:
+                raise ValueError("When ok is True, data must be populated and error must be None")
+        else:
+            if self.data is not None or self.error is None:
+                raise ValueError("When ok is False, data must be None and error must be populated")
+        return self
+
+
+class ProfileCliData(BaseModel):
+    """Successful payload for edgeforge profile --json conforming to core-facade v1.4.0."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    profile_path_rel: str = Field(min_length=1)
+    profile: ProfileReport
+    manifest: RunStageManifest | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_manifest(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if data.get("manifest") is None:
+            data.pop("manifest", None)
+        return data
+
+
+class ProfileCliEnvelope(BaseModel):
+    """CLI JSON envelope conforming to contracts/core-facade/schemas/cli-profile.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.4.0", pattern=SEMVER_PATTERN)
+    command: Literal["profile"] = "profile"
+    ok: bool
+    data: ProfileCliData | None = None
+    error: StructuredError | None = None
+
+    @model_validator(mode="after")
+    def _validate_ok_consistency(self) -> ProfileCliEnvelope:
         if self.ok:
             if self.data is None or self.error is not None:
                 raise ValueError("When ok is True, data must be populated and error must be None")

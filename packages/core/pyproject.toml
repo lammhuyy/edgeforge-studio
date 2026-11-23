@@ -16,6 +16,7 @@ dependencies = [
     "jsonschema[format-nongpl]>=4.23,<5",
     "referencing>=0.35,<1",
     "ai-edge-litert>=1.0,<2",
+    "flatbuffers>=24.3,<26",
 ]
 
 [project.optional-dependencies]
@@ -71,6 +72,8 @@ module = [
     "PIL.*",
     "ai_edge_litert",
     "ai_edge_litert.*",
+    "flatbuffers",
+    "flatbuffers.*",
 ]
 ignore_missing_imports = true
 

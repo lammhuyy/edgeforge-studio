@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -38,6 +39,17 @@ QuantizeStageName = Literal[
     "quantize_int8_full_floatio",
 ]
 VariantName = Literal["fp32", "fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
+ProfileVariantName = Literal[
+    "fp32",
+    "fp16",
+    "int8_dynamic",
+    "int8_full",
+    "int8_full_floatio",
+    "unknown",
+]
+OperatorClassification = Literal["OPTIMIZED", "REFERENCE", "UNSUPPORTED", "UNKNOWN"]
+TargetVerdictStatus = Literal["FITS", "FITS_WITH_MARGIN", "DOES_NOT_FIT"]
+LimitingResource = Literal["Flash", "SRAM"]
 IoType = Literal["int8", "uint8", "float32"]
 LeakPolicy = Literal["flag", "fail"]
 SourceFramework = Literal["pytorch", "keras", "onnx"]
@@ -401,6 +413,246 @@ class EvaluationReport(BaseModel):
         if len(set(names)) != len(names):
             raise ValueError("EvaluationReport.variants must not contain duplicate variant names")
         return self
+
+
+class TensorQuantizationEntry(BaseModel):
+    """Per-tensor or per-channel affine quantization parameters in profile.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scale: list[float] = Field(min_length=1)
+    zero_point: list[int] = Field(min_length=1)
+    per_channel: bool
+
+    @field_validator("scale")
+    @classmethod
+    def _validate_positive_finite_scales(cls, value: list[float]) -> list[float]:
+        for idx, scale in enumerate(value):
+            if not math.isfinite(scale) or scale <= 0.0:
+                raise ValueError(f"scale[{idx}] must be finite and > 0, got {scale!r}")
+        return value
+
+
+class ProfileTensorEntry(BaseModel):
+    """Static tensor metadata row conforming to profile.schema.json v1.4.0."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(ge=0)
+    name: str = Field(min_length=1)
+    shape: list[int] = Field(default_factory=list)
+    dtype: str = Field(min_length=1)
+    quantization: TensorQuantizationEntry | None = None
+    buffer_size_bytes: int = Field(ge=0)
+    is_variable: bool | None = None
+    is_constant: bool | None = None
+    byte_size: int | None = Field(default=None, ge=0)
+
+    @field_validator("shape")
+    @classmethod
+    def _validate_shape_dims(cls, value: list[int]) -> list[int]:
+        for idx, dim in enumerate(value):
+            if dim < -1:
+                raise ValueError(f"shape[{idx}] must be >= -1, got {dim}")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        for key in ("is_variable", "is_constant", "byte_size"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+class ProfileOperatorEntry(BaseModel):
+    """Execution-ordered operator telemetry row conforming to profile.schema.json v1.4.0."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    index: int = Field(ge=0)
+    builtin_code: str = Field(min_length=1)
+    version: int = Field(ge=1)
+    custom_op_name: str | None = None
+    classification: OperatorClassification = "UNKNOWN"
+    remediation_hint: str | None = None
+    output_size_bytes: int = Field(ge=0)
+    live_set_bytes: int = Field(ge=0)
+    macs: int = Field(ge=0)
+    flops: int | None = Field(default=None, ge=0)
+    is_peak: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        for key in ("flops", "is_peak"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+class ArenaLowerBoundEstimate(BaseModel):
+    """Theoretical lower-bound tensor arena estimate (max live activation sum)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: Literal["estimate"] = "estimate"
+    method: Literal["max_live_activation_sum"] = "max_live_activation_sum"
+    bytes: int = Field(ge=0)
+
+
+class ArenaPlannedEstimate(BaseModel):
+    """Greedy-by-size 16-byte aligned planned tensor arena estimate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: Literal["estimate"] = "estimate"
+    method: Literal["greedy_by_size"] = "greedy_by_size"
+    alignment_bytes: Literal[16] = 16
+    bytes: int = Field(ge=0)
+    packed_activation_bytes: int | None = Field(default=None, ge=0)
+    per_tensor_overhead_bytes: int | None = Field(default=None, ge=0)
+    overhead_bytes: int | None = Field(default=None, ge=0)
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        for key in (
+            "packed_activation_bytes",
+            "per_tensor_overhead_bytes",
+            "overhead_bytes",
+        ):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+class ArenaEstimatesSection(BaseModel):
+    """Dual labeled SRAM arena estimates with explicit non-captured scratch disclosure."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lower_bound: ArenaLowerBoundEstimate
+    planned_estimate: ArenaPlannedEstimate
+    scratch_and_interpreter_captured: Literal[False] = False
+    persistent_buffers_bytes: int | None = Field(default=None, ge=0)
+    scratch_buffers_estimate_bytes: int | None = Field(default=None, ge=0)
+    persistent_and_scratch_note: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> ArenaEstimatesSection:
+        if self.lower_bound.bytes > self.planned_estimate.bytes:
+            raise ValueError(
+                f"lower_bound.bytes ({self.lower_bound.bytes}) must be <= "
+                f"planned_estimate.bytes ({self.planned_estimate.bytes})"
+            )
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        for key in (
+            "persistent_buffers_bytes",
+            "scratch_buffers_estimate_bytes",
+            "persistent_and_scratch_note",
+        ):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+class FlashEstimateSection(BaseModel):
+    """Flash model size estimate segregated from SRAM tensor arena."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: Literal["estimate"] = "estimate"
+    bytes: int = Field(ge=1)
+    folded_into_arena: Literal[False] = False
+
+
+class TargetVerdictEntry(BaseModel):
+    """MCU target fit verdict entry conforming to profile.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_name: str = Field(pattern=SAFE_ID_PATTERN)
+    verdict: TargetVerdictStatus
+    verdict_label: str = Field(min_length=1)
+    margin_pct: float = Field(allow_inf_nan=False)
+    margin_threshold_pct: float = Field(gt=0.0, allow_inf_nan=False)
+    limiting_resource: LimitingResource
+    flash_used_bytes: int = Field(ge=0)
+    flash_budget_bytes: int = Field(ge=1)
+    sram_used_bytes: int = Field(ge=0)
+    sram_available_bytes: int = Field(ge=1)
+
+
+class ProfileReport(BaseModel):
+    """Machine-readable profile.json report conforming to run-record v1.4.0."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    schema_version: str = Field(default="1.4.0", pattern=SEMVER_PATTERN)
+    model_id: str = Field(pattern=SAFE_ID_PATTERN)
+    run_id: str = Field(pattern=SAFE_ID_PATTERN)
+    variant: ProfileVariantName
+    model_sha256: str = Field(pattern=SHA256_PATTERN)
+    analysis_mode: Literal["static_analysis_only"] = "static_analysis_only"
+    estimate_disclaimer: str = Field(min_length=1)
+    tflm_ops_list_version: str = Field(default="not_evaluated", min_length=1)
+    model_file_size_bytes: int = Field(ge=1)
+    parameter_count: int = Field(ge=0)
+    total_buffer_bytes: int = Field(ge=0)
+    subgraph_inputs: list[int] | None = None
+    subgraph_outputs: list[int] | None = None
+    peak_operator_index: int | None = Field(default=None, ge=0)
+    total_macs: int | None = Field(default=None, ge=0)
+    total_flops: int | None = Field(default=None, ge=0)
+    operators: list[ProfileOperatorEntry]
+    tensors: list[ProfileTensorEntry] = Field(min_length=1)
+    arena_estimates: ArenaEstimatesSection
+    flash_estimate: FlashEstimateSection
+    target_verdicts: list[TargetVerdictEntry] = Field(default_factory=list)
+
+    @field_validator("subgraph_inputs", "subgraph_outputs")
+    @classmethod
+    def _validate_non_negative_indices(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        for idx, tensor_index in enumerate(value):
+            if tensor_index < 0:
+                raise ValueError(f"subgraph tensor index [{idx}] must be >= 0, got {tensor_index}")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        for key in (
+            "subgraph_inputs",
+            "subgraph_outputs",
+            "peak_operator_index",
+            "total_macs",
+            "total_flops",
+        ):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class RunStageManifest(BaseModel):

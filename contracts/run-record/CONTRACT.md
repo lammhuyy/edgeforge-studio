@@ -2,7 +2,7 @@
 
 - **Owner**: `core`
 - **Consumers**: `api`, `web`
-- **Schema Version**: `1.3.0`
+- **Schema Version**: `1.4.0`
 
 ## Purpose
 
@@ -39,8 +39,8 @@ Follows Semantic Versioning (`MAJOR.MINOR.PATCH`) on `schema_version` (`1.0.0` b
 2. Every stage `manifest.json` MUST record input SHA-256 hashes, tool versions, stage parameters, RNG seed, git commit SHA and dirty flag, UTC ISO-8601 timestamp, wall-clock duration, output SHA-256 hashes, and explicit `rerun_comparison` (`null` on first run, or `{reference_run_id, output_hashes_matched, mismatched_files}` on re-run).
 3. `evaluation.json` MUST report **conversion loss** (source-framework FP32 vs. TFLite FP32) in `conversion_loss` separately from per-variant **quantization loss** (TFLite FP32 vs. quantized variant), MUST declare `execution_device: "cpu"` (never claiming GPU acceleration), and MUST visibly flag fallback/synthetic datasets (`dataset_provenance.is_fallback_dataset` with non-empty `fallback_label`).
 4. `profile.json` MUST declare `analysis_mode: "static_analysis_only"` and a non-empty `estimate_disclaimer` noting that kernel scratch buffers and interpreter overhead are not fully captured (`arena_estimates.scratch_and_interpreter_captured: false`).
-5. `profile.json` MUST report tensor arena as TWO separately labeled `"estimate"` fields—`arena_estimates.lower_bound` (max sum of simultaneously live activation tensors) and `arena_estimates.planned_estimate` (greedy-by-size planner with `alignment_bytes: 16`)—and MUST report `flash_estimate` separately with `folded_into_arena: false`.
-6. Every operator in `profile.json` MUST be listed in execution order with `classification` in `{OPTIMIZED, REFERENCE, UNSUPPORTED, UNKNOWN}`, `tflm_ops_list_version`, and remediation hints where non-optimized; every MCU target verdict (`FITS`, `FITS_WITH_MARGIN`, `DOES_NOT_FIT`) MUST name the `limiting_resource` (`Flash` or `SRAM`).
+5. `profile.json` MUST report tensor arena as TWO separately labeled `"estimate"` fields—`arena_estimates.lower_bound` (max sum of simultaneously live activation tensors) and `arena_estimates.planned_estimate` (greedy-by-size planner with `alignment_bytes: 16`)—with `arena_estimates.lower_bound.bytes <= arena_estimates.planned_estimate.bytes` enforced at contract validation time, and MUST report `flash_estimate` separately with `folded_into_arena: false`.
+6. Every operator in `profile.json` MUST be listed in execution order with `classification` in `{OPTIMIZED, REFERENCE, UNSUPPORTED, UNKNOWN}`, `tflm_ops_list_version`, and remediation hints where non-optimized; every MCU target verdict (`FITS`, `FITS_WITH_MARGIN`, `DOES_NOT_FIT`) MUST name the `limiting_resource` (`Flash` or `SRAM`). When static arena profiling runs without target/catalog evaluation, `variant` may be `"unknown"` (or `"int8_full_floatio"`), `tflm_ops_list_version` MUST be `"not_evaluated"`, operators MUST set `classification: "UNKNOWN"` with `remediation_hint: null`, and `target_verdicts` MUST be `[]`.
 
 ## Error Semantics
 

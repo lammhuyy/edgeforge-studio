@@ -479,6 +479,38 @@ def check_semantic_invariants(contract_name: str, target: str, payload: Any) -> 
                 f"$.expected_int8: length {len(exp)} must match input_float length {len(inp)}"
             )
 
+    if (contract_name == "run-record" and target == "profile") or (
+        contract_name == "core-facade" and target == "cli-profile"
+    ):
+        profile_obj = (
+            payload
+            if target == "profile"
+            else (
+                (payload.get("data") or {}).get("profile")
+                if isinstance(payload.get("data"), dict)
+                else None
+            )
+        )
+        if isinstance(profile_obj, dict):
+            arena = profile_obj.get("arena_estimates")
+            if isinstance(arena, dict):
+                lb = arena.get("lower_bound")
+                pe = arena.get("planned_estimate")
+                if isinstance(lb, dict) and isinstance(pe, dict):
+                    lb_bytes = lb.get("bytes")
+                    pe_bytes = pe.get("bytes")
+                    if (
+                        isinstance(lb_bytes, int)
+                        and not isinstance(lb_bytes, bool)
+                        and isinstance(pe_bytes, int)
+                        and not isinstance(pe_bytes, bool)
+                        and lb_bytes > pe_bytes
+                    ):
+                        errors.append(
+                            f"$.arena_estimates: lower_bound.bytes ({lb_bytes}) "
+                            f"must be <= planned_estimate.bytes ({pe_bytes})"
+                        )
+
     return errors
 
 

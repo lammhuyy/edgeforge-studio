@@ -10,6 +10,7 @@ from referencing import Registry
 
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.evaluate import run_evaluate_stage
+from edgeforge_core.stages.profile import run_profile_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 from tests.conftest import (
     TinyCnnEvaluateWorkspace,
@@ -242,3 +243,88 @@ def test_evaluate_emits_valid_run_record_evaluation_and_manifest(
     assert "python" in manifest_payload["tool_versions"]
     output_names = {out["name"] for out in manifest_payload["outputs"]}
     assert {"evaluation_json", "evaluation_summary"}.issubset(output_names)
+
+
+def test_profile_emits_valid_run_record_profile_and_manifest(
+    tiny_cnn_quantize_env: TinyCnnQuantizeWorkspace,
+    contracts_registry: Registry[Any],
+) -> None:
+    """profile emits profile.json and manifest.json conforming to run-record v1.4.0."""
+    ws = tiny_cnn_quantize_env.base
+    run_id = "run_profile_contract_001"
+    conv = run_convert_stage(
+        ws.model_id,
+        run_id=run_id,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+        tf_python=sys.executable,
+    )
+    assert conv.ok is True, conv.error
+
+    quant = run_quantize_stage(
+        ws.model_id,
+        modes=["int8_full"],
+        run_id=run_id,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        tf_python=sys.executable,
+    )
+    assert quant.ok is True, quant.error
+
+    prof = run_profile_stage(
+        ws.model_id,
+        run_id=run_id,
+        variant="int8_full",
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+    )
+    assert prof.ok is True, prof.error
+    assert prof.data is not None
+
+    profile_dir = ws.artifacts_dir / ws.model_id / run_id / "profile"
+    profile_file = profile_dir / "int8_full" / "profile.json"
+    summary_file = profile_dir / "int8_full" / "summary.md"
+    manifest_file = profile_dir / "manifest.json"
+    assert profile_file.is_file()
+    assert summary_file.is_file()
+    assert manifest_file.is_file()
+
+    profile_payload = json.loads(profile_file.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        profile_payload,
+        "run-record/schemas/profile.schema.json",
+        contracts_registry,
+    )
+    assert profile_payload["schema_version"] == "1.4.0"
+    assert profile_payload["analysis_mode"] == "static_analysis_only"
+    assert profile_payload["tflm_ops_list_version"] == "not_evaluated"
+    assert profile_payload["target_verdicts"] == []
+    ae = profile_payload["arena_estimates"]
+    assert ae["lower_bound"]["label"] == "estimate"
+    assert ae["planned_estimate"]["label"] == "estimate"
+    assert ae["planned_estimate"]["alignment_bytes"] == 16
+    assert ae["lower_bound"]["bytes"] <= ae["planned_estimate"]["bytes"]
+    assert ae["scratch_and_interpreter_captured"] is False
+    fe = profile_payload["flash_estimate"]
+    assert fe["label"] == "estimate"
+    assert fe["folded_into_arena"] is False
+    assert all(op["classification"] == "UNKNOWN" for op in profile_payload["operators"])
+    assert all(op["remediation_hint"] is None for op in profile_payload["operators"])
+
+    manifest_payload = json.loads(manifest_file.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        manifest_payload,
+        "run-record/schemas/manifest.schema.json",
+        contracts_registry,
+    )
+    assert manifest_payload["schema_version"] == "1.4.0"
+    assert manifest_payload["stage"] == "profile"
+    assert "python" in manifest_payload["tool_versions"]
+    out_names = {out["name"] for out in manifest_payload["outputs"]}
+    assert {"profile_json", "profile_summary"}.issubset(out_names)

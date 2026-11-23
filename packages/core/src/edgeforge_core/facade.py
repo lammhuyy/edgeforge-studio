@@ -19,10 +19,12 @@ from edgeforge_core.provenance import (
     PACKAGE_ROOT,
     SAFE_ID_PATTERN,
     EvaluationReport,
+    ProfileReport,
     load_toolchain_lock,
 )
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.evaluate import run_evaluate_stage
+from edgeforge_core.stages.profile import VALID_PROFILE_VARIANTS, run_profile_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 from edgeforge_core.stages.runner import resolve_worker_python
 
@@ -38,6 +40,8 @@ def run_stage(
     force: bool = False,
     calibration_count: int | None = None,
     workers: int | None = None,
+    variant: str | None = None,
+    model_path: Path | None = None,
     workspace_root: Path | None = None,
     zoo_root: Path | None = None,
     artifacts_root: Path | None = None,
@@ -86,16 +90,31 @@ def run_stage(
         )
         return ev_envelope.model_dump(mode="json")
 
+    if stage == "profile":
+        p_envelope = run_profile_stage(
+            model_id,
+            run_id=run_id,
+            variant=variant,
+            model_path=model_path,
+            seed=seed,
+            force=force,
+            workspace_root=workspace_root,
+            zoo_root=zoo_root,
+            artifacts_root=artifacts_root,
+            toolchain_lock_path=toolchain_lock_path,
+        )
+        return p_envelope.model_dump(mode="json")
+
     err = build_stage_failure_error(
         stage="convert",
         message=f"Unsupported or unimplemented stage {stage!r}.",
         remediation=(
-            "Supported stages are 'convert', 'quantize', and 'evaluate'; "
+            "Supported stages are 'convert', 'quantize', 'evaluate', and 'profile'; "
             "downstream stages are implemented in subsequent features."
         ),
     )
     return {
-        "schema_version": "1.3.0",
+        "schema_version": "1.4.0",
         "command": "convert",
         "ok": False,
         "data": None,
@@ -254,15 +273,75 @@ def get_evaluation(
     return report.model_dump(mode="json")
 
 
-def get_profile(model_id: str, run_id: str, variant: str) -> dict[str, Any]:
-    """Return structured error noting profile stage artifacts are outside convert feature scope."""
-    raise EdgeForgeConvertError(
-        build_stage_failure_error(
-            stage="profile",
-            message=f"Static profile not found for {model_id}/{run_id}/{variant}.",
-            remediation="Run the profile stage once implemented before requesting profile.json.",
+def get_profile(
+    model_id: str,
+    run_id: str,
+    variant: str,
+    *,
+    artifacts_root: Path | None = None,
+) -> dict[str, Any]:
+    """Load and validate profile.json for model_id/run_id/variant per run-record v1.4.0."""
+    if not re.match(SAFE_ID_PATTERN, model_id) or not re.match(SAFE_ID_PATTERN, run_id):
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="profile",
+                message=f"Invalid model_id={model_id!r} or run_id={run_id!r}.",
+                remediation="Provide safe alphanumeric model_id and run_id identifiers.",
+            )
         )
-    )
+    if variant not in VALID_PROFILE_VARIANTS:
+        supported = ", ".join(VALID_PROFILE_VARIANTS)
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="profile",
+                message=f"Unsupported variant {variant!r}.",
+                remediation=f"Specify one of: {supported}.",
+            )
+        )
+    art_root = (artifacts_root or (PACKAGE_ROOT / "artifacts")).resolve()
+    profile_dir = art_root / model_id / run_id / "profile"
+    variant_path = profile_dir / variant / "profile.json"
+    flat_path = profile_dir / "profile.json"
+    target_path = variant_path if variant_path.is_file() else flat_path
+    if not target_path.is_file():
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="profile",
+                message=f"Static profile not found for {model_id}/{run_id}/{variant}.",
+                remediation=(
+                    f"Run `edgeforge profile {model_id} --run {run_id} --variant {variant}` first."
+                ),
+            )
+        )
+    try:
+        report = ProfileReport.model_validate_json(target_path.read_text(encoding="utf-8"))
+    except (OSError, ValidationError, ValueError) as exc:
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="profile",
+                message=f"Invalid profile.json for {model_id}/{run_id}/{variant}: {exc}",
+                raw_log=str(exc),
+                remediation=(
+                    f"Re-run `edgeforge profile {model_id} --run {run_id} "
+                    f"--variant {variant} --force`."
+                ),
+            )
+        ) from exc
+    if report.variant != variant:
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="profile",
+                message=(
+                    f"Profile variant mismatch at {target_path.name}: "
+                    f"expected {variant!r}, found {report.variant!r}."
+                ),
+                remediation=(
+                    f"Run `edgeforge profile {model_id} --run {run_id} "
+                    f"--variant {variant} --force`."
+                ),
+            )
+        )
+    return report.model_dump(mode="json")
 
 
 __all__ = [

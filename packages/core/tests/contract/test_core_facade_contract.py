@@ -12,7 +12,7 @@ from referencing import Registry
 
 from edgeforge_core.cli import invoke_cli
 from edgeforge_core.errors import EdgeForgeConvertError
-from edgeforge_core.facade import doctor, get_evaluation, list_models, run_stage
+from edgeforge_core.facade import doctor, get_evaluation, get_profile, list_models, run_stage
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 from tests.conftest import (
@@ -21,6 +21,10 @@ from tests.conftest import (
     TinyCnnWorkspace,
     validate_against_contract_schema,
     write_test_manifest,
+)
+from tests.fixtures.tflite_graphs import (
+    build_cnn_with_options_and_optional_bias_bytes,
+    write_tflite_fixture,
 )
 
 
@@ -455,3 +459,116 @@ def test_facade_and_cli_evaluate_match_core_facade_schema(
         contracts_registry,
     )
     assert exc_info.value.structured_error.stage == "evaluate"
+
+
+def test_facade_and_cli_profile_match_core_facade_schema(
+    tiny_cnn_quantize_env: TinyCnnQuantizeWorkspace,
+    tmp_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """run_stage('profile'), get_profile, and `edgeforge profile --json` match v1.4.0."""
+    ws = tiny_cnn_quantize_env.base
+    run_id = "run_profile_facade_001"
+
+    conv = run_convert_stage(
+        ws.model_id,
+        run_id=run_id,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+        tf_python=sys.executable,
+    )
+    assert conv.ok is True, conv.error
+
+    quant = run_quantize_stage(
+        ws.model_id,
+        modes=["int8_full"],
+        run_id=run_id,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        tf_python=sys.executable,
+    )
+    assert quant.ok is True, quant.error
+
+    facade_payload = run_stage(
+        ws.model_id,
+        "profile",
+        run_id=run_id,
+        variant="int8_full",
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+    )
+    validate_against_contract_schema(
+        facade_payload,
+        "core-facade/schemas/cli-profile.schema.json",
+        contracts_registry,
+    )
+    assert facade_payload["ok"] is True
+    assert facade_payload["error"] is None
+    assert facade_payload["data"]["manifest"]["stage"] == "profile"
+
+    fetched = get_profile(ws.model_id, run_id, "int8_full", artifacts_root=ws.artifacts_dir)
+    validate_against_contract_schema(
+        fetched,
+        "run-record/schemas/profile.schema.json",
+        contracts_registry,
+    )
+    assert fetched["run_id"] == run_id
+
+    with pytest.raises(EdgeForgeConvertError) as exc_info:
+        get_profile(ws.model_id, "run_missing_999", "int8_full", artifacts_root=ws.artifacts_dir)
+    validate_against_contract_schema(
+        exc_info.value.structured_error.model_dump(mode="json"),
+        "core-facade/schemas/structured-error.schema.json",
+        contracts_registry,
+    )
+    assert exc_info.value.structured_error.stage == "profile"
+
+    # Standalone file profiling via CLI --json
+    standalone_tflite = write_tflite_fixture(
+        tmp_path / "standalone_cnn.tflite",
+        build_cnn_with_options_and_optional_bias_bytes(),
+    )
+    out_json = tmp_path / "standalone.profile.json"
+    code, stdout, stderr = invoke_cli(
+        ["profile", str(standalone_tflite), "--output", str(out_json), "--json"]
+    )
+    assert code == 0, stderr
+    assert stderr == ""
+    cli_payload = json.loads(stdout)
+    validate_against_contract_schema(
+        cli_payload,
+        "core-facade/schemas/cli-profile.schema.json",
+        contracts_registry,
+    )
+    assert cli_payload["ok"] is True
+    assert cli_payload["error"] is None
+
+    # Malformed .tflite binary emits contract-valid structured error with 0 partial output
+    bad_path = tmp_path / "broken.tflite"
+    bad_path.write_bytes(b"NOT_A_VALID_TFLITE_BINARY")
+    bad_out = tmp_path / "broken.profile.json"
+    bad_code, bad_out_txt, _ = invoke_cli(
+        ["profile", str(bad_path), "--output", str(bad_out), "--json"]
+    )
+    assert bad_code == 1
+    assert not bad_out.exists()
+    bad_payload = json.loads(bad_out_txt)
+    validate_against_contract_schema(
+        bad_payload,
+        "core-facade/schemas/cli-profile.schema.json",
+        contracts_registry,
+    )
+    validate_against_contract_schema(
+        bad_payload["error"],
+        "core-facade/schemas/structured-error.schema.json",
+        contracts_registry,
+    )
+    assert bad_payload["ok"] is False
+    assert bad_payload["error"]["stage"] == "profile"
+    assert "Traceback" not in bad_payload["error"]["log_excerpt"]

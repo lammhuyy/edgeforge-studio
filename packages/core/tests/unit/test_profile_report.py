@@ -1,0 +1,154 @@
+"""Unit tests for ProfileReport honesty, estimate labeling, tables, and arena docs."""
+
+from __future__ import annotations
+
+from edgeforge_core.arena_estimator import estimate_tensor_arena
+from edgeforge_core.profile_report import build_profile_report, format_profile_summary
+from edgeforge_core.tflite_flatbuffer import inspect_tflite_bytes
+from tests.conftest import REPO_ROOT
+from tests.fixtures.tflite_graphs import (
+    build_cnn_with_options_and_optional_bias_bytes,
+    build_scalar_and_dynamic_shape_model_bytes,
+    build_variable_tensor_model_bytes,
+    build_zero_op_passthrough_bytes,
+)
+
+
+def test_profile_report_estimate_labels_honesty_and_segregation() -> None:
+    """Reports label every memory number 'estimate', separate Flash, and disclose limits."""
+    insp = inspect_tflite_bytes(build_cnn_with_options_and_optional_bias_bytes())
+    arena = estimate_tensor_arena(insp)
+    report = build_profile_report(
+        insp,
+        arena,
+        model_id="cnn_test",
+        run_id="run_unit_001",
+    )
+
+    assert report.schema_version == "1.4.0"
+    assert report.variant == "int8_full"
+    assert report.analysis_mode == "static_analysis_only"
+    assert report.tflm_ops_list_version == "not_evaluated"
+    assert report.target_verdicts == []
+    assert report.flash_estimate.label == "estimate"
+    assert report.flash_estimate.bytes == insp.file_size_bytes
+    assert report.flash_estimate.folded_into_arena is False
+
+    ae = report.arena_estimates
+    assert ae.lower_bound.label == "estimate"
+    assert ae.lower_bound.method == "max_live_activation_sum"
+    assert ae.planned_estimate.label == "estimate"
+    assert ae.planned_estimate.method == "greedy_by_size"
+    assert ae.planned_estimate.alignment_bytes == 16
+    assert ae.lower_bound.bytes <= ae.planned_estimate.bytes
+    assert ae.scratch_and_interpreter_captured is False
+    assert ae.persistent_buffers_bytes == 0
+    assert ae.scratch_buffers_estimate_bytes == 0
+    assert ae.persistent_and_scratch_note is not None
+    assert "cmsis-nn" in ae.persistent_and_scratch_note.lower()
+    assert "interpreter" in ae.persistent_and_scratch_note.lower()
+
+    assert all(op.classification == "UNKNOWN" for op in report.operators)
+    assert all(op.remediation_hint is None for op in report.operators)
+    peak_ops = [op for op in report.operators if op.is_peak]
+    assert len(peak_ops) == 1
+    assert peak_ops[0].index == report.peak_operator_index
+
+    per_channel_flags = [
+        t.quantization.per_channel for t in report.tensors if t.quantization is not None
+    ]
+    assert True in per_channel_flags
+    assert False in per_channel_flags
+
+    summary = format_profile_summary(report)
+    summary_low = summary.lower()
+    assert "flash" in summary_low
+    assert "estimate" in summary_low
+    assert "lower bound" in summary_low
+    assert "planned" in summary_low
+    assert "cmsis-nn" in summary_low
+    assert "interpreter" in summary_low
+    assert "peak" in summary_low
+    assert "per-channel" in summary_low
+
+    # Variable tensor model reports non-zero persistent buffers separately
+    var_insp = inspect_tflite_bytes(build_variable_tensor_model_bytes())
+    var_arena = estimate_tensor_arena(var_insp)
+    var_report = build_profile_report(
+        var_insp,
+        var_arena,
+        model_id="var_test",
+        run_id="run_unit_002",
+    )
+    assert var_report.arena_estimates.persistent_buffers_bytes == 128
+    assert var_report.arena_estimates.scratch_buffers_estimate_bytes == 0
+    var_summary = format_profile_summary(var_report)
+    assert "128" in var_summary
+
+
+def test_profile_report_dynamic_shape_scalar_and_zero_op_models() -> None:
+    """Dynamic-shape caveats, 0-D scalars, and 0-op pass-through models render honestly."""
+    sd_insp = inspect_tflite_bytes(build_scalar_and_dynamic_shape_model_bytes())
+    sd_arena = estimate_tensor_arena(sd_insp)
+    sd_report = build_profile_report(
+        sd_insp,
+        sd_arena,
+        model_id="scalar_dyn",
+        run_id="run_unit_003",
+    )
+    assert "dynamic" in sd_report.estimate_disclaimer.lower()
+    scalar_tensor = next(t for t in sd_report.tensors if t.name == "scalar_bias")
+    assert scalar_tensor.shape == []
+    assert scalar_tensor.quantization is None
+
+    z_insp = inspect_tflite_bytes(build_zero_op_passthrough_bytes())
+    z_arena = estimate_tensor_arena(z_insp)
+    z_report = build_profile_report(
+        z_insp,
+        z_arena,
+        model_id="zero_op",
+        run_id="run_unit_004",
+    )
+    assert z_report.operators == []
+    assert z_report.peak_operator_index is None
+    z_summary = format_profile_summary(z_report)
+    assert "no operators" in z_summary.lower()
+
+
+def test_docs_arena_estimator_documents_all_required_assumptions() -> None:
+    """docs/ARENA_ESTIMATOR.md exists and documents every estimator formula and limitation."""
+    doc_path = REPO_ROOT / "docs" / "ARENA_ESTIMATOR.md"
+    assert doc_path.is_file(), f"Missing estimator documentation at {doc_path}"
+    text = doc_path.read_text(encoding="utf-8")
+    low = text.lower()
+
+    for expected_term in (
+        "first_live_step",
+        "last_live_step",
+        "max_live_activation_sum",
+        "greedy_by_size",
+        "16-byte",
+        "tfliteevaltensor",
+    ):
+        assert expected_term in low
+
+    for required_topic in (
+        "tie-break",
+        "per-tensor",
+        "persistent",
+        "cmsis-nn",
+        "interpreter",
+        "folded_into_arena",
+        "conv_2d",
+        "depthwise_conv_2d",
+        "fully_connected",
+        "batch_matmul",
+        "transpose_conv",
+        "50",
+        "144",
+        "256",
+        "336",
+        "480",
+        "560",
+    ):
+        assert required_topic in low, f"docs/ARENA_ESTIMATOR.md missing topic {required_topic!r}"

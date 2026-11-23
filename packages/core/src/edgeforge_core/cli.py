@@ -15,9 +15,11 @@ from edgeforge_core.errors import EdgeForgeConvertError
 from edgeforge_core.eval_metrics import format_evaluation_summary
 from edgeforge_core.facade import doctor as facade_doctor
 from edgeforge_core.facade import list_models as facade_list_models
-from edgeforge_core.provenance import EvaluationReport
+from edgeforge_core.profile_report import format_profile_summary
+from edgeforge_core.provenance import EvaluationReport, ProfileReport
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.evaluate import run_evaluate_stage
+from edgeforge_core.stages.profile import run_profile_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 
 app = typer.Typer(name="edgeforge", help="EdgeForge Core standalone CLI")
@@ -251,6 +253,87 @@ def evaluate_cmd(
         artifacts_root=artifacts_dir,
     )
     code = _render_evaluate_result(env.model_dump(mode="json"), json_mode=json_mode)
+    raise typer.Exit(code=code)
+
+
+def _render_profile_result(envelope: dict[str, Any], *, json_mode: bool) -> int:
+    if json_mode:
+        sys.stdout.write(json.dumps(envelope) + "\n")
+        return 0 if envelope.get("ok") else 1
+
+    if envelope.get("ok"):
+        data = envelope["data"]
+        report = ProfileReport.model_validate(data["profile"])
+        sys.stdout.write(format_profile_summary(report))
+        sys.stdout.write(f"\nSaved profile JSON: {data['profile_path_rel']}\n")
+        return 0
+
+    err = envelope["error"]
+    sys.stderr.write(
+        f"ERROR [{err['stage']}] {err['message']}\n"
+        f"  Op: {err['op_name_if_known']}\n"
+        f"  Remediation: {err['remediation']}\n"
+    )
+    if err.get("log_excerpt"):
+        sys.stderr.write(f"  Log Excerpt:\n{err['log_excerpt']}\n")
+    return 1
+
+
+@app.command("profile")
+def profile_cmd(
+    target: Annotated[
+        str,
+        typer.Argument(help="Path to a .tflite model file or curated zoo model identifier"),
+    ],
+    run_id: Annotated[
+        str | None,
+        typer.Option("--run", "--run-id", help="Target run identifier for pipeline profiling"),
+    ] = None,
+    variant: Annotated[
+        str | None,
+        typer.Option(
+            "--variant",
+            help="Precision variant (fp32, fp16, int8_dynamic, int8_full, int8_full_floatio)",
+        ),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Override output file path for profile.json"),
+    ] = None,
+    model_path: Annotated[
+        Path | None,
+        typer.Option("--model-path", help="Explicit .tflite file path to profile"),
+    ] = None,
+    seed: Annotated[int, typer.Option("--seed", help="Deterministic provenance seed")] = 42,
+    force: Annotated[
+        bool, typer.Option("--force", help="Recompute profile ignoring cache")
+    ] = False,
+    json_mode: Annotated[bool, typer.Option("--json", help="Emit core-facade JSON")] = False,
+    zoo_dir: Annotated[
+        Path | None, typer.Option("--zoo-dir", help="Override zoo/models directory")
+    ] = None,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Override artifacts directory"),
+    ] = None,
+    workspace_dir: Annotated[
+        Path | None, typer.Option("--workspace-dir", help="Override workspace root")
+    ] = None,
+) -> None:
+    """Statically parse a .tflite model and estimate Flash, liveness lower bound, and arena."""
+    env = run_profile_stage(
+        target,
+        run_id=run_id,
+        variant=variant,
+        model_path=model_path,
+        output_path=output,
+        seed=seed,
+        force=force,
+        workspace_root=workspace_dir,
+        zoo_root=zoo_dir,
+        artifacts_root=artifacts_dir,
+    )
+    code = _render_profile_result(env.model_dump(mode="json"), json_mode=json_mode)
     raise typer.Exit(code=code)
 
 

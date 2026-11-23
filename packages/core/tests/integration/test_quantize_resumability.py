@@ -104,9 +104,9 @@ def test_quantize_rerun_skips_completed_modes_via_input_hash(
             contracts_registry,
         )
         assert mode_manifest["parameters"]["cache_hit"] is True
-        assert mode_manifest["parameters"]["stage_input_hash"] == sub1[stage_name][
-            "stage_input_hash"
-        ]
+        assert (
+            mode_manifest["parameters"]["stage_input_hash"] == sub1[stage_name]["stage_input_hash"]
+        )
         assert mode_manifest["rerun_comparison"]["reference_run_id"] == "run_q_cache_1"
         assert mode_manifest["rerun_comparison"]["output_hashes_matched"] is True
         assert mode_manifest["rerun_comparison"]["mismatched_files"] == []

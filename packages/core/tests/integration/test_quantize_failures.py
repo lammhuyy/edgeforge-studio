@@ -363,4 +363,3 @@ def test_invalid_and_fp32_modes_fail_fast(
         assert expected_substr in env.error.message.lower()
         assert "int8_full" in env.error.remediation
         assert "Traceback" not in env.error.log_excerpt
-

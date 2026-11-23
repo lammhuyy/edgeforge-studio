@@ -80,9 +80,7 @@ def _remap_eval_error(
     err = exc.structured_error
     remediation = err.remediation
     if include_data_readme_hint and "data/README.md" not in remediation:
-        remediation = (
-            f"{remediation} See data/README.md and data/scripts/ for local dataset setup."
-        )
+        remediation = f"{remediation} See data/README.md and data/scripts/ for local dataset setup."
     if err.stage == "evaluate" and remediation == err.remediation:
         return exc
     return EdgeForgeConvertError(
@@ -340,9 +338,7 @@ def _enumerate_labeled_eval_split(
                         remediation="Fix broken sample paths in samples.json.",
                     )
                 )
-            label_idx = _resolve_label_value(
-                raw_label, manifest=manifest, meta=meta, sample_id=sid
-            )
+            label_idx = _resolve_label_value(raw_label, manifest=manifest, meta=meta, sample_id=sid)
             records.append(
                 LabeledEvalSample(
                     sample_id=sid,
@@ -397,9 +393,7 @@ def select_evaluation_dataset(manifest: ZooModelManifest) -> EvaluationDatasetPl
     except EdgeForgeConvertError as exc:
         raise _remap_eval_error(exc, include_data_readme_hint=True) from exc
 
-    eval_dir, eval_records, eval_explicit_ids = _enumerate_labeled_eval_split(
-        manifest, meta=meta
-    )
+    eval_dir, eval_records, eval_explicit_ids = _enumerate_labeled_eval_split(manifest, meta=meta)
 
     eval_as_cal = [
         CalibrationSampleRecord(

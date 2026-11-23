@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import sys
@@ -11,6 +12,7 @@ from typing import Any
 import numpy as np
 import pytest
 import yaml
+from PIL import Image
 
 import edgeforge_core.eval_dataset as eval_dataset_mod
 from edgeforge_core.errors import EdgeForgeConvertError
@@ -24,6 +26,7 @@ from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.evaluate import run_evaluate_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 from tests.conftest import (
+    REPO_ROOT,
     TinyCnnEvaluateWorkspace,
     create_disjoint_labeled_eval_datasets,
     create_labeled_imagefolder_split,
@@ -602,3 +605,55 @@ def test_evaluate_stage_fails_fast_on_overlap_leaving_zero_artifacts(
     assert not (eval_dir / "manifest.json").exists()
     assert not (eval_dir / "summary.md").exists()
     assert (eval_dir / "error.json").is_file()
+
+
+def test_prepare_imagenet1k_subset_script_loads_cleanly_as_primary_dataset(
+    tiny_cnn_evaluate_env: TinyCnnEvaluateWorkspace,
+    tmp_path: Path,
+) -> None:
+    """Subset built by prepare_imagenet1k_subset.py loads via prepare_evaluation_dataset."""
+    script_path = REPO_ROOT / "data" / "scripts" / "prepare_imagenet1k_subset.py"
+    spec = importlib.util.spec_from_file_location("prepare_imagenet1k_subset_mod", script_path)
+    assert spec is not None and spec.loader is not None
+    script_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script_mod)
+
+    ilsvrc_dir = tmp_path / "ilsvrc_val"
+    rng = np.random.default_rng(1234)
+    class_names = ["class_0", "class_1", "class_2", "class_3"]
+    for c_idx, cls_name in enumerate(class_names):
+        cls_dir = ilsvrc_dir / cls_name
+        cls_dir.mkdir(parents=True, exist_ok=True)
+        for s_idx in range(30):
+            arr = rng.integers(0, 256, size=(16, 16, 3), dtype=np.uint8)
+            arr[0, 0, 0] = np.uint8(c_idx)
+            arr[0, 0, 1] = np.uint8(s_idx)
+            Image.fromarray(arr, mode="RGB").save(cls_dir / f"ILSVRC_{c_idx}_{s_idx:03d}.png")
+
+    subset_dest = tmp_path / "im1k_subset"
+    script_mod.prepare_imagenet1k_subset(
+        source_val_dir=ilsvrc_dir,
+        dest=subset_dest,
+        cal_count=100,
+        eval_count=20,
+        seed=42,
+    )
+
+    manifest = load_zoo_manifest(
+        _write_custom_manifest(
+            zoo_dir=tmp_path / "zoo",
+            model_id="im1k_primary_test",
+            weights_path=tiny_cnn_evaluate_env.base.weights_path,
+            calibration_path=subset_dest,
+            evaluation_path=subset_dest,
+            calibration_count=100,
+            evaluation_count=20,
+            labels=class_names,
+        )
+    )
+    bundle = prepare_evaluation_dataset(manifest, dest_npy_path=tmp_path / "im1k_eval.npy")
+    assert bundle.provenance.name == "imagenet1k_val"
+    assert bundle.provenance.is_fallback_dataset is False
+    assert bundle.provenance.fallback_label is None
+    assert bundle.provenance.sample_count == 20
+    assert bundle.samples_nhwc.shape == (20, 16, 16, 3)

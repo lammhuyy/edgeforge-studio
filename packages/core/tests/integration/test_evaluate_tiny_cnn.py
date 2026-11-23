@@ -12,6 +12,7 @@ from referencing import Registry
 from edgeforge_core.cli import invoke_cli
 from edgeforge_core.eval_metrics import compute_accuracy_loss
 from edgeforge_core.stages.convert import run_convert_stage
+from edgeforge_core.stages.evaluate import run_evaluate_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 from tests.conftest import TinyCnnEvaluateWorkspace, validate_against_contract_schema
 
@@ -279,3 +280,98 @@ def test_tiny_cnn_evaluate_workers_determinism_cpu_only_and_progress(
     combined_human = (h_out + h_err).lower().replace("never gpu-accelerated", "")
     assert "gpu accelerated" not in combined_human
     assert "gpu-accelerated" not in combined_human
+
+
+def test_tiny_cnn_evaluate_partial_variant_subset_and_fp32_only(
+    tiny_cnn_evaluate_env: TinyCnnEvaluateWorkspace,
+    contracts_registry: Registry[Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Evaluate fp32-only runs, partial subsets, and per-mode quantize manifests without padding."""
+    ws = tiny_cnn_evaluate_env.base
+    monkeypatch.setenv("EDGEFORGE_TORCH_EXPORT_PYTHON", sys.executable)
+    monkeypatch.setenv("EDGEFORGE_TF_CONVERT_PYTHON", sys.executable)
+
+    # Case 1: fp32-only (convert completed, quantize not run)
+    run_fp32 = "run_subset_fp32_only"
+    assert run_convert_stage(
+        ws.model_id,
+        run_id=run_fp32,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+        tf_python=sys.executable,
+    ).ok
+    ev_fp32 = run_evaluate_stage(
+        ws.model_id,
+        run_id=run_fp32,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+    )
+    assert ev_fp32.ok is True and ev_fp32.data is not None, ev_fp32.error
+    assert [v.variant for v in ev_fp32.data.evaluation.variants] == ["fp32"]
+    validate_against_contract_schema(
+        ev_fp32.data.evaluation.model_dump(mode="json"),
+        "run-record/schemas/evaluation.schema.json",
+        contracts_registry,
+    )
+
+    # Case 2: partial quantized subset (fp16 + int8_full, omitting int8_dynamic)
+    run_two = "run_subset_two"
+    assert run_convert_stage(
+        ws.model_id,
+        run_id=run_two,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+        tf_python=sys.executable,
+    ).ok
+    assert run_quantize_stage(
+        ws.model_id,
+        modes=["fp16", "int8_full"],
+        run_id=run_two,
+        seed=42,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        tf_python=sys.executable,
+    ).ok
+    ev_two = run_evaluate_stage(
+        ws.model_id,
+        run_id=run_two,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+    )
+    assert ev_two.ok is True and ev_two.data is not None, ev_two.error
+    assert [v.variant for v in ev_two.data.evaluation.variants] == ["fp32", "fp16", "int8_full"]
+    validate_against_contract_schema(
+        ev_two.data.evaluation.model_dump(mode="json"),
+        "run-record/schemas/evaluation.schema.json",
+        contracts_registry,
+    )
+
+    # Case 3: fallback to per-mode quantize_<mode>/manifest.json when aggregate manifest is absent
+    (ws.artifacts_dir / ws.model_id / run_two / "quantize" / "manifest.json").unlink()
+    ev_sub_fallback = run_evaluate_stage(
+        ws.model_id,
+        run_id=run_two,
+        force=True,
+        workspace_root=ws.workspace_root,
+        zoo_root=ws.zoo_dir,
+        artifacts_root=ws.artifacts_dir,
+        torch_python=sys.executable,
+    )
+    assert ev_sub_fallback.ok is True and ev_sub_fallback.data is not None, ev_sub_fallback.error
+    assert [v.variant for v in ev_sub_fallback.data.evaluation.variants] == [
+        "fp32",
+        "fp16",
+        "int8_full",
+    ]

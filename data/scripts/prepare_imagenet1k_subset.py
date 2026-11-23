@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
 import shutil
 from pathlib import Path
@@ -28,7 +29,7 @@ def prepare_imagenet1k_subset(
     cal_count: int = 200,
     eval_count: int = 500,
     seed: int = 42,
-    copy_files: bool = False,
+    copy_files: bool = True,
 ) -> Path:
     """Partition user-supplied ImageNet-1k val ImageFolder into disjoint train/ and val/ splits."""
     if cal_count < 100 or cal_count > 300:
@@ -102,11 +103,15 @@ def prepare_imagenet1k_subset(
             if not target.is_relative_to(split_dir.resolve()):
                 raise ValueError(f"Unsafe destination path for {src_path}")
             target.parent.mkdir(parents=True, exist_ok=True)
-            if copy_files or not target.exists():
-                if copy_files:
+            if target.is_symlink() or target.exists():
+                target.unlink()
+            if copy_files:
+                shutil.copy2(src_path, target)
+            else:
+                try:
+                    os.link(src_path, target)
+                except OSError:
                     shutil.copy2(src_path, target)
-                else:
-                    target.symlink_to(src_path)
             entries.append(
                 {
                     "sample_id": f"{prefix}_{idx:05d}",
@@ -182,7 +187,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--copy",
         action="store_true",
-        help="Copy images into dest instead of creating symlinks",
+        help="Copy images into dest (default; keeps files strictly inside split root)",
+    )
+    parser.add_argument(
+        "--hardlink",
+        action="store_true",
+        help="Hardlink images into dest instead of copying (falls back to copy across filesystems)",
     )
     args = parser.parse_args(argv)
     prepare_imagenet1k_subset(
@@ -191,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
         cal_count=args.cal_count,
         eval_count=args.eval_count,
         seed=args.seed,
-        copy_files=args.copy,
+        copy_files=not args.hardlink,
     )
     return 0
 

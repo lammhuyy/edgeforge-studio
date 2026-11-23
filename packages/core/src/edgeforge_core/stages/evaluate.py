@@ -238,9 +238,7 @@ def _resolve_run_variants(
             raise EdgeForgeConvertError(
                 build_stage_failure_error(
                     stage="evaluate",
-                    message=(
-                        f"Convert baseline manifest missing for {model_id}/{active_run_id}."
-                    ),
+                    message=(f"Convert baseline manifest missing for {model_id}/{active_run_id}."),
                     remediation=f"Run `edgeforge convert {model_id} --run-id {active_run_id}`.",
                 )
             )
@@ -286,10 +284,13 @@ def _resolve_run_variants(
     }
 
     quant_manifest_path = artifacts_root / model_id / active_run_id / "quantize" / "manifest.json"
+    quant_manifests: list[RunStageManifest] = []
     if quant_manifest_path.is_file():
         try:
-            quant_manifest = RunStageManifest.model_validate_json(
-                quant_manifest_path.read_text(encoding="utf-8")
+            quant_manifests.append(
+                RunStageManifest.model_validate_json(
+                    quant_manifest_path.read_text(encoding="utf-8")
+                )
             )
         except Exception as exc:  # noqa: BLE001
             raise EdgeForgeConvertError(
@@ -302,9 +303,42 @@ def _resolve_run_variants(
                     ),
                 )
             ) from exc
+    else:
+        for mode_name in ("fp16", "int8_dynamic", "int8_full", "int8_full_floatio"):
+            sub_manifest_path = (
+                artifacts_root
+                / model_id
+                / active_run_id
+                / f"quantize_{mode_name}"
+                / "manifest.json"
+            )
+            if not sub_manifest_path.is_file():
+                continue
+            try:
+                quant_manifests.append(
+                    RunStageManifest.model_validate_json(
+                        sub_manifest_path.read_text(encoding="utf-8")
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise EdgeForgeConvertError(
+                    build_stage_failure_error(
+                        stage="evaluate",
+                        message=(
+                            f"Corrupted quantize_{mode_name} manifest for "
+                            f"{model_id}/{active_run_id}: {exc}"
+                        ),
+                        raw_log=str(exc),
+                        remediation=(
+                            f"Re-run `edgeforge quantize {model_id} "
+                            f"--run-id {active_run_id} --modes {mode_name} --force`."
+                        ),
+                    )
+                ) from exc
 
-        q_is_fixture = str(quant_manifest.tool_versions.get("tensorflow", "")).endswith("-fixture")
-        for q_var in quant_manifest.variants or []:
+    for q_manifest in quant_manifests:
+        q_is_fixture = str(q_manifest.tool_versions.get("tensorflow", "")).endswith("-fixture")
+        for q_var in q_manifest.variants or []:
             if q_var.variant == "fp32":
                 continue
             v_digest = ArtifactDigest(
@@ -474,9 +508,7 @@ def _try_restore_cached_evaluate(
         if not summary_blob.is_file() or compute_sha256(summary_blob) != summary_sha:
             return None
 
-        cached_report = EvaluationReport.model_validate_json(
-            eval_blob.read_text(encoding="utf-8")
-        )
+        cached_report = EvaluationReport.model_validate_json(eval_blob.read_text(encoding="utf-8"))
         if cached_report.run_id == active_run_id:
             report = cached_report
             eval_digest = store.restore_cas_output(
@@ -614,9 +646,7 @@ def run_evaluate_stage(
         stage_inputs = [manifest_digest, weights_digest, *(rv.digest for rv in resolved_variants)]
 
         eval_plan = select_evaluation_dataset(manifest)
-        effective_workers = resolve_effective_workers(
-            workers, eval_plan.provenance.sample_count
-        )
+        effective_workers = resolve_effective_workers(workers, eval_plan.provenance.sample_count)
         stage_input_hash = _compute_evaluate_stage_input_hash(
             store,
             manifest=manifest,
@@ -852,9 +882,7 @@ def run_evaluate_stage(
         )
 
         prior_found = _find_latest_stage_manifest(art_root, manifest.id, "evaluate")
-        rerun_cmp = compute_rerun_comparison(
-            stage_outputs, prior_found[1] if prior_found else None
-        )
+        rerun_cmp = compute_rerun_comparison(stage_outputs, prior_found[1] if prior_found else None)
         duration_sec = round(max(0.0, time.monotonic() - t_stage_start), 4)
 
         stage_manifest = RunStageManifest(

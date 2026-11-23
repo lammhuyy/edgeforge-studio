@@ -248,9 +248,7 @@ class QuantizationCheckReport(BaseModel):
     @model_validator(mode="after")
     def _validate_param_violations_consistency(self) -> QuantizationCheckReport:
         if self.quant_params_valid and self.quant_param_violations:
-            raise ValueError(
-                "quant_param_violations must be empty when quant_params_valid is True"
-            )
+            raise ValueError("quant_param_violations must be empty when quant_params_valid is True")
         if not self.quant_params_valid and not self.quant_param_violations:
             raise ValueError(
                 "quant_param_violations must be non-empty when quant_params_valid is False"

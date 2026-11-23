@@ -24,6 +24,8 @@ This generates:
 - `val/samples.json` (disjoint labeled evaluation indices)
 - `dataset_meta.json` (`"name": "imagenet1k_val"`, `"is_fallback_dataset": false`, `"fallback_label": null`)
 
+By default, selected images are copied inside `dest/train/` and `dest/val/` (or hardlinked when `--hardlink` is passed) so every file remains strictly contained within its split root under path-traversal checks.
+
 ### Fallback Dataset A: Imagenette2 (10-Class ImageNet Subset)
 
 When ImageNet-1k is unavailable locally, fetch the official FastAI **Imagenette2** 10-class subset (`BSD-3-Clause` / ImageNet-derived subset):

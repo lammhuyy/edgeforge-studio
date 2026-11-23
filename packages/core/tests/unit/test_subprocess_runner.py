@@ -11,8 +11,13 @@ from typing import Any
 import pytest
 
 from edgeforge_core.errors import EdgeForgeConvertError
-from edgeforge_core.stages.runner import StageWorkerRequest, run_stage_worker
-from edgeforge_core.workers import redirect_framework_io
+from edgeforge_core.stages.runner import (
+    StageWorkerRequest,
+    TorchEvalWorkerRequest,
+    run_stage_worker,
+    run_torch_eval_worker,
+)
+from edgeforge_core.workers import redirect_framework_io, seed_worker_rngs
 
 
 def _sample_request(tmp_path: Path) -> StageWorkerRequest:
@@ -171,3 +176,108 @@ def test_runner_handles_missing_executable(tmp_path: Path) -> None:
         )
     assert exc_info.value.structured_error.stage == "source_to_onnx"
     assert Path(req.log_file_path).is_file()
+
+
+def test_run_torch_eval_worker_forwards_force_cpu_and_maps_error_stage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """run_torch_eval_worker forwards EDGEFORGE_FORCE_SOURCE_CPU & maps stage->evaluate."""
+    monkeypatch.setenv("EDGEFORGE_FORCE_SOURCE_CPU", "1")
+    monkeypatch.setenv("EDGEFORGE_UNRELATED_SECRET", "do-not-leak")
+    req = TorchEvalWorkerRequest(
+        model_id="tiny_cnn_nhwc_test",
+        run_id="run_torch_env_001",
+        seed=42,
+        entrypoint="edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
+        weights_path=str(tmp_path / "weights.json"),
+        input_shape_nhwc=[1, 16, 16, 3],
+        layout_source="NCHW",
+        num_classes=4,
+        samples_npy_path=str(tmp_path / "samples.npy"),
+        output_logits_npy_path=str(tmp_path / "logits.npy"),
+        log_file_path=str(tmp_path / "stage.log"),
+    )
+    recorded: dict[str, Any] = {}
+
+    def _fake_ok_run(cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        recorded["cmd"] = cmd
+        recorded["shell"] = kwargs.get("shell")
+        recorded["env"] = kwargs.get("env")
+        line = (
+            '{"event":"result","stage":"evaluate_source_fp32",'
+            '"timestamp_utc":"2026-11-22T00:00:00Z",'
+            '"payload":{"source_execution_device":"cpu","eval_wall_time_sec":0.1}}\n'
+        )
+        return subprocess.CompletedProcess(cmd, 0, stdout=line, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fake_ok_run)
+    ev = run_torch_eval_worker(req, tmp_path / "eval_req.json", python_executable=sys.executable)
+    assert ev.event == "result"
+    assert recorded["shell"] is False
+    env_passed = recorded["env"]
+    assert env_passed["EDGEFORGE_FORCE_SOURCE_CPU"] == "1"
+    assert "EDGEFORGE_UNRELATED_SECRET" not in env_passed
+
+    def _fake_err_run(cmd: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        line = (
+            '{"event":"error","stage":"evaluate_source_fp32",'
+            '"timestamp_utc":"2026-11-22T00:00:00Z",'
+            '"payload":{"message":"eval worker boom","log_excerpt":"failed step"}}\n'
+        )
+        return subprocess.CompletedProcess(cmd, 1, stdout=line, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _fake_err_run)
+    with pytest.raises(EdgeForgeConvertError) as exc_info:
+        run_torch_eval_worker(req, tmp_path / "eval_req.json", python_executable=sys.executable)
+    assert exc_info.value.structured_error.stage == "evaluate"
+    assert "eval worker boom" in exc_info.value.structured_error.message
+
+
+def test_seed_worker_rngs_enables_cuda_and_cudnn_determinism() -> None:
+    """seed_worker_rngs configures CUDA seeding and CuDNN deterministic flags when available."""
+
+    class _FakeCuda:
+        def __init__(self) -> None:
+            self.seeded_all: int | None = None
+
+        def is_available(self) -> bool:
+            return True
+
+        def manual_seed_all(self, seed: int) -> None:
+            self.seeded_all = seed
+
+    class _FakeCudnn:
+        def __init__(self) -> None:
+            self.deterministic: bool = False
+            self.benchmark: bool = True
+
+    class _FakeBackends:
+        def __init__(self) -> None:
+            self.cudnn = _FakeCudnn()
+
+    class _FakeTorch:
+        def __init__(self) -> None:
+            self.seed_val: int | None = None
+            self.threads: int | None = None
+            self.det_args: tuple[bool, bool] | None = None
+            self.cuda = _FakeCuda()
+            self.backends = _FakeBackends()
+
+        def manual_seed(self, seed: int) -> None:
+            self.seed_val = seed
+
+        def set_num_threads(self, count: int) -> None:
+            self.threads = count
+
+        def use_deterministic_algorithms(self, mode: bool, *, warn_only: bool = False) -> None:
+            self.det_args = (mode, warn_only)
+
+    fake_torch = _FakeTorch()
+    seed_worker_rngs(42, torch_mod=fake_torch)
+    assert fake_torch.seed_val == 42
+    assert fake_torch.cuda.seeded_all == 42
+    assert fake_torch.threads == 1
+    assert fake_torch.det_args == (True, True)
+    assert fake_torch.backends.cudnn.deterministic is True
+    assert fake_torch.backends.cudnn.benchmark is False

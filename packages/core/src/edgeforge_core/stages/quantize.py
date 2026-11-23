@@ -205,9 +205,7 @@ def _resolve_convert_baseline(
         raise EdgeForgeConvertError(
             build_stage_failure_error(
                 stage="quantize",
-                message=(
-                    f"Corrupted convert manifest for {model_id}/{active_run_id}: {exc}"
-                ),
+                message=(f"Corrupted convert manifest for {model_id}/{active_run_id}: {exc}"),
                 raw_log=str(exc),
                 remediation=f"Re-run `edgeforge convert {model_id} --force` to rebuild baseline.",
             )
@@ -458,9 +456,7 @@ def run_quantize_stage(
         save_npy_float32(sanity_samples_path, sanity_shape, sanity_flat)
         sanity_samples_sha256 = compute_sha256(sanity_samples_path)
 
-        needs_calibration = any(
-            m in ("int8_full", "int8_full_floatio") for m in requested_modes
-        )
+        needs_calibration = any(m in ("int8_full", "int8_full_floatio") for m in requested_modes)
         cal_npy_path: Path | None = None
         cal_provenance: CalibrationProvenance | None = None
         if needs_calibration:
@@ -500,9 +496,7 @@ def run_quantize_stage(
             stage_dir = store.stage_dir(manifest.id, active_run_id, stage_name)
             dest_tflite = stage_dir / f"{manifest.id}_{mode}.tflite"
             tmp_tflite = tmp_dir / f"{manifest.id}_{mode}.tflite.tmp"
-            var_out_npy = (
-                None if mode == "fp16" else (tmp_dir / f"{mode}_sanity_outputs.npy")
-            )
+            var_out_npy = None if mode == "fp16" else (tmp_dir / f"{mode}_sanity_outputs.npy")
             check_tmp = tmp_dir / f"{stage_name}_quantization_check.json.tmp"
             corr_tmp = tmp_dir / f"{stage_name}_correlation_sanity.json.tmp"
             req_json = tmp_dir / f"{stage_name}.request.json"
@@ -672,9 +666,7 @@ def run_quantize_stage(
                             )
 
                     logical_name = f"{mode}_tflite"
-                    variant_digest = store.store_stage_output(
-                        tmp_tflite, logical_name, dest_tflite
-                    )
+                    variant_digest = store.store_stage_output(tmp_tflite, logical_name, dest_tflite)
                     atomic_write_json(check_tmp, check_report.model_dump(mode="json"))
                     check_digest = store.store_stage_output(
                         check_tmp, "quantization_check", stage_dir / "quantization_check.json"
@@ -818,9 +810,7 @@ def run_quantize_stage(
             return QuantizeCliEnvelope(ok=False, data=None, error=returned_err)
 
         agg_prior = _find_latest_stage_manifest(art_root, manifest.id, "quantize")
-        agg_rerun_cmp = compute_rerun_comparison(
-            agg_outputs, agg_prior[1] if agg_prior else None
-        )
+        agg_rerun_cmp = compute_rerun_comparison(agg_outputs, agg_prior[1] if agg_prior else None)
         agg_manifest = RunStageManifest(
             model_id=manifest.id,
             run_id=active_run_id,

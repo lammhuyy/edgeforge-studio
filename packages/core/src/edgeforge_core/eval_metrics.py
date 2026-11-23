@@ -100,11 +100,7 @@ def format_evaluation_summary(report: EvaluationReport) -> str:
         )
 
     src_dev = cl.source_execution_device or "cpu"
-    src_top5 = (
-        f"{cl.source_metrics.top5:.2f}%"
-        if cl.source_metrics is not None
-        else "n/a"
-    )
+    src_top5 = f"{cl.source_metrics.top5:.2f}%" if cl.source_metrics is not None else "n/a"
     fp32_var = report.variants[0]
     lines.extend(
         [

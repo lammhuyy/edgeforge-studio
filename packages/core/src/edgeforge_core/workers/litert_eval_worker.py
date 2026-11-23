@@ -142,9 +142,7 @@ def init_litert_worker(
             )
         weights = load_tiny_cnn_weights(Path(fixture_context.weights_path))
         io_dt = (
-            np.dtype(np.int8)
-            if fixture_context.variant == "int8_full"
-            else np.dtype(np.float32)
+            np.dtype(np.int8) if fixture_context.variant == "int8_full" else np.dtype(np.float32)
         )
         _WORKER_STATE = _WorkerState(
             mode="fixture",

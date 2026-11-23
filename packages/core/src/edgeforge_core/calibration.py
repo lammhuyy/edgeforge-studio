@@ -170,9 +170,7 @@ def _enumerate_dataset_split(
         return split_dir, records, True
 
     discovered = sorted(
-        p
-        for p in split_dir.rglob("*")
-        if p.is_file() and p.suffix.lower() in _SUPPORTED_EXTENSIONS
+        p for p in split_dir.rglob("*") if p.is_file() and p.suffix.lower() in _SUPPORTED_EXTENSIONS
     )
     records = [
         CalibrationSampleRecord(

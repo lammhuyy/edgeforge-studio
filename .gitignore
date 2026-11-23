@@ -221,3 +221,22 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# EdgeForge Studio local datasets & archives (Root Constitution VI: never commit datasets/weights)
+data/local/
+data/raw/
+data/downloads/
+data/**/*.tar
+data/**/*.tar.gz
+data/**/*.tgz
+data/**/*.zip
+data/**/*.jpg
+data/**/*.jpeg
+data/**/*.png
+data/**/*.bmp
+data/**/*.ppm
+data/**/*.npy
+data/**/*.npz
+!data/README.md
+!data/scripts/
+!data/scripts/*.py

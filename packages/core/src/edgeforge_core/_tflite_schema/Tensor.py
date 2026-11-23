@@ -34,7 +34,7 @@ class Tensor:
             util.BufferHasIdentifier(
                 buf,
                 offset,
-                b"\x54\x46\x4C\x33",
+                b"\x54\x46\x4c\x33",
                 size_prefixed=size_prefixed,
             )
         )

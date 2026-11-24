@@ -1,0 +1,1579 @@
+{
+  "cmsis_nn_ops": {
+    "ADD": {
+      "builtin_code": "ADD",
+      "cmsis_nn_apis": [
+        "arm_elementwise_add_s16",
+        "arm_elementwise_add_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Requires DSP SIMD",
+        "APIs: arm_elementwise_add_s16, arm_elementwise_add_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/add.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "AVERAGE_POOL_2D": {
+      "builtin_code": "AVERAGE_POOL_2D",
+      "cmsis_nn_apis": [
+        "arm_avgpool_s16",
+        "arm_avgpool_s16_get_buffer_size",
+        "arm_avgpool_s8",
+        "arm_avgpool_s8_get_buffer_size"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Requires DSP SIMD",
+        "APIs: arm_avgpool_s16, arm_avgpool_s16_get_buffer_size, arm_avgpool_s8, arm_avgpool_s8_get_buffer_size"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/pooling.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "BATCH_MATMUL": {
+      "builtin_code": "BATCH_MATMUL",
+      "cmsis_nn_apis": [
+        "arm_batch_matmul_s16",
+        "arm_batch_matmul_s8",
+        "arm_fully_connected_s8_get_buffer_size"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Weights: INT8",
+        "Supports asymmetric weight zero_point via filter_offset",
+        "Requires DSP SIMD",
+        "APIs: arm_batch_matmul_s16, arm_batch_matmul_s8, arm_fully_connected_s8_get_buffer_size"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/batch_matmul.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": [
+        "INT8"
+      ]
+    },
+    "CONV_2D": {
+      "builtin_code": "CONV_2D",
+      "cmsis_nn_apis": [
+        "arm_convolve_wrapper_s16",
+        "arm_convolve_wrapper_s16_get_buffer_size",
+        "arm_convolve_wrapper_s4",
+        "arm_convolve_wrapper_s8",
+        "arm_convolve_wrapper_s8_get_buffer_size"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Weights: INT4, INT8",
+        "Bias: INT32, INT64",
+        "Requires symmetric weights (zero_point == 0)",
+        "Requires DSP SIMD",
+        "APIs: arm_convolve_wrapper_s16, arm_convolve_wrapper_s16_get_buffer_size, arm_convolve_wrapper_s4, arm_convolve_wrapper_s8, arm_convolve_wrapper_s8_get_buffer_size"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/conv.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": true,
+      "supported_bias_dtypes": [
+        "INT32",
+        "INT64"
+      ],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": [
+        "INT4",
+        "INT8"
+      ]
+    },
+    "DEPTHWISE_CONV_2D": {
+      "builtin_code": "DEPTHWISE_CONV_2D",
+      "cmsis_nn_apis": [
+        "arm_depthwise_conv_s16",
+        "arm_depthwise_conv_wrapper_s4",
+        "arm_depthwise_conv_wrapper_s4_get_buffer_size",
+        "arm_depthwise_conv_wrapper_s8",
+        "arm_depthwise_conv_wrapper_s8_get_buffer_size"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Weights: INT4, INT8",
+        "Bias: INT32, INT64",
+        "Requires symmetric weights (zero_point == 0)",
+        "Requires DSP SIMD",
+        "APIs: arm_depthwise_conv_s16, arm_depthwise_conv_wrapper_s4, arm_depthwise_conv_wrapper_s4_get_buffer_size, arm_depthwise_conv_wrapper_s8, arm_depthwise_conv_wrapper_s8_get_buffer_size"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/depthwise_conv.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": true,
+      "supported_bias_dtypes": [
+        "INT32",
+        "INT64"
+      ],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": [
+        "INT4",
+        "INT8"
+      ]
+    },
+    "FULLY_CONNECTED": {
+      "builtin_code": "FULLY_CONNECTED",
+      "cmsis_nn_apis": [
+        "arm_convolve_1x1_s8_fast",
+        "arm_convolve_1x1_s8_fast_get_buffer_size",
+        "arm_fully_connected_s16",
+        "arm_fully_connected_s16_get_buffer_size",
+        "arm_fully_connected_s4",
+        "arm_fully_connected_s8_get_buffer_size",
+        "arm_fully_connected_wrapper_s8",
+        "arm_vector_sum_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Weights: INT4, INT8",
+        "Bias: INT32, INT64",
+        "Supports asymmetric weight zero_point via filter_offset",
+        "Requires DSP SIMD",
+        "APIs: arm_convolve_1x1_s8_fast, arm_convolve_1x1_s8_fast_get_buffer_size, arm_fully_connected_s16, arm_fully_connected_s16_get_buffer_size, arm_fully_connected_s4, arm_fully_connected_s8_get_buffer_size, arm_fully_connected_wrapper_s8, arm_vector_sum_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/fully_connected.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [
+        "INT32",
+        "INT64"
+      ],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": [
+        "INT4",
+        "INT8"
+      ]
+    },
+    "MAXIMUM": {
+      "builtin_code": "MAXIMUM",
+      "cmsis_nn_apis": [
+        "arm_maximum_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT8",
+        "No DSP SIMD required",
+        "APIs: arm_maximum_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/maximum_minimum.cc",
+      "requires_dsp": false,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "MAX_POOL_2D": {
+      "builtin_code": "MAX_POOL_2D",
+      "cmsis_nn_apis": [
+        "arm_max_pool_s16",
+        "arm_max_pool_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Requires DSP SIMD",
+        "APIs: arm_max_pool_s16, arm_max_pool_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/pooling.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "MINIMUM": {
+      "builtin_code": "MINIMUM",
+      "cmsis_nn_apis": [
+        "arm_minimum_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT8",
+        "No DSP SIMD required",
+        "APIs: arm_minimum_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/maximum_minimum.cc",
+      "requires_dsp": false,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "MUL": {
+      "builtin_code": "MUL",
+      "cmsis_nn_apis": [
+        "arm_elementwise_mul_s16",
+        "arm_elementwise_mul_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Requires DSP SIMD",
+        "APIs: arm_elementwise_mul_s16, arm_elementwise_mul_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/mul.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "PAD": {
+      "builtin_code": "PAD",
+      "cmsis_nn_apis": [
+        "arm_pad_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT8",
+        "No DSP SIMD required",
+        "APIs: arm_pad_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/pad.cc",
+      "requires_dsp": false,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "PADV2": {
+      "builtin_code": "PADV2",
+      "cmsis_nn_apis": [
+        "arm_pad_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT8",
+        "No DSP SIMD required",
+        "APIs: arm_pad_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/pad.cc",
+      "requires_dsp": false,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "SOFTMAX": {
+      "builtin_code": "SOFTMAX",
+      "cmsis_nn_apis": [
+        "arm_softmax_s16",
+        "arm_softmax_s8",
+        "arm_softmax_s8_s16"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Requires DSP SIMD",
+        "APIs: arm_softmax_s16, arm_softmax_s8, arm_softmax_s8_s16"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/softmax.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "SVDF": {
+      "builtin_code": "SVDF",
+      "cmsis_nn_apis": [
+        "arm_svdf_s8",
+        "arm_svdf_s8_get_buffer_size",
+        "arm_svdf_state_s16_s8",
+        "arm_vector_sum_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Weights: INT8",
+        "Bias: INT32, INT64",
+        "Supports asymmetric weight zero_point via filter_offset",
+        "Requires DSP SIMD",
+        "APIs: arm_svdf_s8, arm_svdf_s8_get_buffer_size, arm_svdf_state_s16_s8, arm_vector_sum_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/svdf.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [
+        "INT32",
+        "INT64"
+      ],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": [
+        "INT8"
+      ]
+    },
+    "TRANSPOSE": {
+      "builtin_code": "TRANSPOSE",
+      "cmsis_nn_apis": [
+        "arm_transpose_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT8",
+        "No DSP SIMD required",
+        "APIs: arm_transpose_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/transpose.cc",
+      "requires_dsp": false,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [],
+      "supported_dtypes": [
+        "INT8"
+      ],
+      "supported_weight_dtypes": []
+    },
+    "TRANSPOSE_CONV": {
+      "builtin_code": "TRANSPOSE_CONV",
+      "cmsis_nn_apis": [
+        "arm_transpose_conv_s8_get_buffer_size",
+        "arm_transpose_conv_s8_get_reverse_conv_buffer_size",
+        "arm_transpose_conv_wrapper_s8"
+      ],
+      "constraint_notes": [
+        "Activations: INT8",
+        "Weights: INT8",
+        "Bias: INT32",
+        "Requires symmetric weights (zero_point == 0)",
+        "Requires DSP SIMD",
+        "APIs: arm_transpose_conv_s8_get_buffer_size, arm_transpose_conv_s8_get_reverse_conv_buffer_size, arm_transpose_conv_wrapper_s8"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/transpose_conv.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": true,
+      "supported_bias_dtypes": [
+        "INT32"
+      ],
+      "supported_dtypes": [
+        "INT8"
+      ],
+      "supported_weight_dtypes": [
+        "INT8"
+      ]
+    },
+    "UNIDIRECTIONAL_SEQUENCE_LSTM": {
+      "builtin_code": "UNIDIRECTIONAL_SEQUENCE_LSTM",
+      "cmsis_nn_apis": [
+        "arm_lstm_unidirectional_s16",
+        "arm_lstm_unidirectional_s8",
+        "arm_vector_sum_s8",
+        "arm_vector_sum_s8_s64"
+      ],
+      "constraint_notes": [
+        "Activations: INT16, INT8",
+        "Weights: INT8",
+        "Bias: INT32, INT64",
+        "Supports asymmetric weight zero_point via filter_offset",
+        "Requires DSP SIMD",
+        "APIs: arm_lstm_unidirectional_s16, arm_lstm_unidirectional_s8, arm_vector_sum_s8, arm_vector_sum_s8_s64"
+      ],
+      "kernel_source": "tensorflow/lite/micro/kernels/cmsis_nn/unidirectional_sequence_lstm.cc",
+      "requires_dsp": true,
+      "requires_symmetric_weights": false,
+      "supported_bias_dtypes": [
+        "INT32",
+        "INT64"
+      ],
+      "supported_dtypes": [
+        "INT16",
+        "INT8"
+      ],
+      "supported_weight_dtypes": [
+        "INT8"
+      ]
+    }
+  },
+  "generator_script": "scripts/generate_tflm_ops.py",
+  "schema_version": "1.0.0",
+  "source_files_sha256": "10c30eeff2c2df5dd7cea4c9ecff78bfd1083424f6db78cdbddaa850cebed2db",
+  "tflm_commit": "38a8f0f87302817ddfa99e6a995c7b71ef7118fe",
+  "tflm_source_url": "https://github.com/tensorflow/tflite-micro",
+  "tflm_supported_ops": {
+    "ABS": {
+      "builtin_code": "ABS",
+      "reference_source": "tensorflow/lite/micro/kernels/elementwise.cc",
+      "registration_symbol": "Register_ABS",
+      "resolver_method": "AddAbs",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "ADD": {
+      "builtin_code": "ADD",
+      "reference_source": "tensorflow/lite/micro/kernels/add.cc",
+      "registration_symbol": "Register_ADD",
+      "resolver_method": "AddAdd",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "ADD_N": {
+      "builtin_code": "ADD_N",
+      "reference_source": "tensorflow/lite/micro/kernels/add_n.cc",
+      "registration_symbol": "Register_ADD_N",
+      "resolver_method": "AddAddN",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "ARG_MAX": {
+      "builtin_code": "ARG_MAX",
+      "reference_source": "tensorflow/lite/micro/kernels/arg_min_max.cc",
+      "registration_symbol": "Register_ARG_MAX",
+      "resolver_method": "AddArgMax",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "ARG_MIN": {
+      "builtin_code": "ARG_MIN",
+      "reference_source": "tensorflow/lite/micro/kernels/arg_min_max.cc",
+      "registration_symbol": "Register_ARG_MIN",
+      "resolver_method": "AddArgMin",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "ASSIGN_VARIABLE": {
+      "builtin_code": "ASSIGN_VARIABLE",
+      "reference_source": "tensorflow/lite/micro/kernels/assign_variable.cc",
+      "registration_symbol": "Register_ASSIGN_VARIABLE",
+      "resolver_method": "AddAssignVariable",
+      "supported_dtypes": [
+        "INT32",
+        "RESOURCE"
+      ]
+    },
+    "AVERAGE_POOL_2D": {
+      "builtin_code": "AVERAGE_POOL_2D",
+      "reference_source": "tensorflow/lite/micro/kernels/pooling.cc",
+      "registration_symbol": "Register_AVERAGE_POOL_2D",
+      "resolver_method": "AddAveragePool2D",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "BATCH_MATMUL": {
+      "builtin_code": "BATCH_MATMUL",
+      "reference_source": "tensorflow/lite/micro/kernels/batch_matmul.cc",
+      "registration_symbol": "Register_BATCH_MATMUL",
+      "resolver_method": "AddBatchMatMul",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "BATCH_TO_SPACE_ND": {
+      "builtin_code": "BATCH_TO_SPACE_ND",
+      "reference_source": "tensorflow/lite/micro/kernels/batch_to_space_nd.cc",
+      "registration_symbol": "Register_BATCH_TO_SPACE_ND",
+      "resolver_method": "AddBatchToSpaceNd",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT8"
+      ]
+    },
+    "BROADCAST_ARGS": {
+      "builtin_code": "BROADCAST_ARGS",
+      "reference_source": "tensorflow/lite/micro/kernels/broadcast_args.cc",
+      "registration_symbol": "Register_BROADCAST_ARGS",
+      "resolver_method": "AddBroadcastArgs",
+      "supported_dtypes": [
+        "INT32",
+        "INT64"
+      ]
+    },
+    "BROADCAST_TO": {
+      "builtin_code": "BROADCAST_TO",
+      "reference_source": "tensorflow/lite/micro/kernels/broadcast_to.cc",
+      "registration_symbol": "Register_BROADCAST_TO",
+      "resolver_method": "AddBroadcastTo",
+      "supported_dtypes": [
+        "INT32",
+        "INT64",
+        "STRING"
+      ]
+    },
+    "CALL_ONCE": {
+      "builtin_code": "CALL_ONCE",
+      "reference_source": "tensorflow/lite/micro/kernels/call_once.cc",
+      "registration_symbol": "Register_CALL_ONCE",
+      "resolver_method": "AddCallOnce",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT4",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "CAST": {
+      "builtin_code": "CAST",
+      "reference_source": "tensorflow/lite/micro/kernels/cast.cc",
+      "registration_symbol": "Register_CAST",
+      "resolver_method": "AddCast",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8",
+        "UINT32"
+      ]
+    },
+    "CEIL": {
+      "builtin_code": "CEIL",
+      "reference_source": "tensorflow/lite/micro/kernels/ceil.cc",
+      "registration_symbol": "Register_CEIL",
+      "resolver_method": "AddCeil",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "CONCATENATION": {
+      "builtin_code": "CONCATENATION",
+      "reference_source": "tensorflow/lite/micro/kernels/concatenation.cc",
+      "registration_symbol": "Register_CONCATENATION",
+      "resolver_method": "AddConcatenation",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "CONV_2D": {
+      "builtin_code": "CONV_2D",
+      "reference_source": "tensorflow/lite/micro/kernels/conv.cc",
+      "registration_symbol": "Register_CONV_2D",
+      "resolver_method": "AddConv2D",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT4",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "COS": {
+      "builtin_code": "COS",
+      "reference_source": "tensorflow/lite/micro/kernels/elementwise.cc",
+      "registration_symbol": "Register_COS",
+      "resolver_method": "AddCos",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "CUMSUM": {
+      "builtin_code": "CUMSUM",
+      "reference_source": "tensorflow/lite/micro/kernels/cumsum.cc",
+      "registration_symbol": "Register_CUMSUM",
+      "resolver_method": "AddCumSum",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "DEPTHWISE_CONV_2D": {
+      "builtin_code": "DEPTHWISE_CONV_2D",
+      "reference_source": "tensorflow/lite/micro/kernels/depthwise_conv.cc",
+      "registration_symbol": "Register_DEPTHWISE_CONV_2D",
+      "resolver_method": "AddDepthwiseConv2D",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT4",
+        "INT8"
+      ]
+    },
+    "DEPTH_TO_SPACE": {
+      "builtin_code": "DEPTH_TO_SPACE",
+      "reference_source": "tensorflow/lite/micro/kernels/depth_to_space.cc",
+      "registration_symbol": "Register_DEPTH_TO_SPACE",
+      "resolver_method": "AddDepthToSpace",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT8"
+      ]
+    },
+    "DEQUANTIZE": {
+      "builtin_code": "DEQUANTIZE",
+      "reference_source": "tensorflow/lite/micro/kernels/dequantize.cc",
+      "registration_symbol": "Register_DEQUANTIZE",
+      "resolver_method": "AddDequantize",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "DIV": {
+      "builtin_code": "DIV",
+      "reference_source": "tensorflow/lite/micro/kernels/div.cc",
+      "registration_symbol": "Register_DIV",
+      "resolver_method": "AddDiv",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "DYNAMIC_UPDATE_SLICE": {
+      "builtin_code": "DYNAMIC_UPDATE_SLICE",
+      "reference_source": "tensorflow/lite/micro/kernels/dynamic_update_slice.cc",
+      "registration_symbol": "Register_DYNAMIC_UPDATE_SLICE",
+      "resolver_method": "AddDynamicUpdateSlice",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "ELU": {
+      "builtin_code": "ELU",
+      "reference_source": "tensorflow/lite/micro/kernels/elu.cc",
+      "registration_symbol": "Register_ELU",
+      "resolver_method": "AddElu",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT8"
+      ]
+    },
+    "EMBEDDING_LOOKUP": {
+      "builtin_code": "EMBEDDING_LOOKUP",
+      "reference_source": "tensorflow/lite/micro/kernels/embedding_lookup.cc",
+      "registration_symbol": "Register_EMBEDDING_LOOKUP",
+      "resolver_method": "AddEmbeddingLookup",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "EQUAL": {
+      "builtin_code": "EQUAL",
+      "reference_source": "tensorflow/lite/micro/kernels/comparisons.cc",
+      "registration_symbol": "Register_EQUAL",
+      "resolver_method": "AddEqual",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "EXP": {
+      "builtin_code": "EXP",
+      "reference_source": "tensorflow/lite/micro/kernels/exp.cc",
+      "registration_symbol": "Register_EXP",
+      "resolver_method": "AddExp",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "EXPAND_DIMS": {
+      "builtin_code": "EXPAND_DIMS",
+      "reference_source": "tensorflow/lite/micro/kernels/expand_dims.cc",
+      "registration_symbol": "Register_EXPAND_DIMS",
+      "resolver_method": "AddExpandDims",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "FILL": {
+      "builtin_code": "FILL",
+      "reference_source": "tensorflow/lite/micro/kernels/fill.cc",
+      "registration_symbol": "Register_FILL",
+      "resolver_method": "AddFill",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "FLOOR": {
+      "builtin_code": "FLOOR",
+      "reference_source": "tensorflow/lite/micro/kernels/floor.cc",
+      "registration_symbol": "Register_FLOOR",
+      "resolver_method": "AddFloor",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "FLOOR_DIV": {
+      "builtin_code": "FLOOR_DIV",
+      "reference_source": "tensorflow/lite/micro/kernels/floor_div.cc",
+      "registration_symbol": "Register_FLOOR_DIV",
+      "resolver_method": "AddFloorDiv",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "FLOOR_MOD": {
+      "builtin_code": "FLOOR_MOD",
+      "reference_source": "tensorflow/lite/micro/kernels/floor_mod.cc",
+      "registration_symbol": "Register_FLOOR_MOD",
+      "resolver_method": "AddFloorMod",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "FULLY_CONNECTED": {
+      "builtin_code": "FULLY_CONNECTED",
+      "reference_source": "tensorflow/lite/micro/kernels/fully_connected.cc",
+      "registration_symbol": "Register_FULLY_CONNECTED",
+      "resolver_method": "AddFullyConnected",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT4",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "GATHER": {
+      "builtin_code": "GATHER",
+      "reference_source": "tensorflow/lite/micro/kernels/gather.cc",
+      "registration_symbol": "Register_GATHER",
+      "resolver_method": "AddGather",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "GATHER_ND": {
+      "builtin_code": "GATHER_ND",
+      "reference_source": "tensorflow/lite/micro/kernels/gather_nd.cc",
+      "registration_symbol": "Register_GATHER_ND",
+      "resolver_method": "AddGatherNd",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "GREATER": {
+      "builtin_code": "GREATER",
+      "reference_source": "tensorflow/lite/micro/kernels/comparisons.cc",
+      "registration_symbol": "Register_GREATER",
+      "resolver_method": "AddGreater",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "GREATER_EQUAL": {
+      "builtin_code": "GREATER_EQUAL",
+      "reference_source": "tensorflow/lite/micro/kernels/comparisons.cc",
+      "registration_symbol": "Register_GREATER_EQUAL",
+      "resolver_method": "AddGreaterEqual",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "HARD_SWISH": {
+      "builtin_code": "HARD_SWISH",
+      "reference_source": "tensorflow/lite/micro/kernels/hard_swish.cc",
+      "registration_symbol": "Register_HARD_SWISH",
+      "resolver_method": "AddHardSwish",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT8"
+      ]
+    },
+    "IF": {
+      "builtin_code": "IF",
+      "reference_source": "tensorflow/lite/micro/kernels/if.cc",
+      "registration_symbol": "Register_IF",
+      "resolver_method": "AddIf",
+      "supported_dtypes": [
+        "BOOL"
+      ]
+    },
+    "L2_NORMALIZATION": {
+      "builtin_code": "L2_NORMALIZATION",
+      "reference_source": "tensorflow/lite/micro/kernels/l2norm.cc",
+      "registration_symbol": "Register_L2_NORMALIZATION",
+      "resolver_method": "AddL2Normalization",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT8"
+      ]
+    },
+    "L2_POOL_2D": {
+      "builtin_code": "L2_POOL_2D",
+      "reference_source": "tensorflow/lite/micro/kernels/l2_pool_2d.cc",
+      "registration_symbol": "Register_L2_POOL_2D",
+      "resolver_method": "AddL2Pool2D",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "LEAKY_RELU": {
+      "builtin_code": "LEAKY_RELU",
+      "reference_source": "tensorflow/lite/micro/kernels/leaky_relu.cc",
+      "registration_symbol": "Register_LEAKY_RELU",
+      "resolver_method": "AddLeakyRelu",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "LESS": {
+      "builtin_code": "LESS",
+      "reference_source": "tensorflow/lite/micro/kernels/comparisons.cc",
+      "registration_symbol": "Register_LESS",
+      "resolver_method": "AddLess",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "LESS_EQUAL": {
+      "builtin_code": "LESS_EQUAL",
+      "reference_source": "tensorflow/lite/micro/kernels/comparisons.cc",
+      "registration_symbol": "Register_LESS_EQUAL",
+      "resolver_method": "AddLessEqual",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "LOG": {
+      "builtin_code": "LOG",
+      "reference_source": "tensorflow/lite/micro/kernels/elementwise.cc",
+      "registration_symbol": "Register_LOG",
+      "resolver_method": "AddLog",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "LOGICAL_AND": {
+      "builtin_code": "LOGICAL_AND",
+      "reference_source": "tensorflow/lite/micro/kernels/logical.cc",
+      "registration_symbol": "Register_LOGICAL_AND",
+      "resolver_method": "AddLogicalAnd",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT4",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "LOGICAL_NOT": {
+      "builtin_code": "LOGICAL_NOT",
+      "reference_source": "tensorflow/lite/micro/kernels/elementwise.cc",
+      "registration_symbol": "Register_LOGICAL_NOT",
+      "resolver_method": "AddLogicalNot",
+      "supported_dtypes": [
+        "BOOL"
+      ]
+    },
+    "LOGICAL_OR": {
+      "builtin_code": "LOGICAL_OR",
+      "reference_source": "tensorflow/lite/micro/kernels/logical.cc",
+      "registration_symbol": "Register_LOGICAL_OR",
+      "resolver_method": "AddLogicalOr",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT4",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "LOGISTIC": {
+      "builtin_code": "LOGISTIC",
+      "reference_source": "tensorflow/lite/micro/kernels/logistic.cc",
+      "registration_symbol": "Register_LOGISTIC",
+      "resolver_method": "AddLogistic",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "LOG_SOFTMAX": {
+      "builtin_code": "LOG_SOFTMAX",
+      "reference_source": "tensorflow/lite/micro/kernels/log_softmax.cc",
+      "registration_symbol": "Register_LOG_SOFTMAX",
+      "resolver_method": "AddLogSoftmax",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT8"
+      ]
+    },
+    "MAXIMUM": {
+      "builtin_code": "MAXIMUM",
+      "reference_source": "tensorflow/lite/micro/kernels/maximum_minimum.cc",
+      "registration_symbol": "Register_MAXIMUM",
+      "resolver_method": "AddMaximum",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "MAX_POOL_2D": {
+      "builtin_code": "MAX_POOL_2D",
+      "reference_source": "tensorflow/lite/micro/kernels/pooling.cc",
+      "registration_symbol": "Register_MAX_POOL_2D",
+      "resolver_method": "AddMaxPool2D",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "MEAN": {
+      "builtin_code": "MEAN",
+      "reference_source": "tensorflow/lite/micro/kernels/reduce.cc",
+      "registration_symbol": "Register_MEAN",
+      "resolver_method": "AddMean",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "MINIMUM": {
+      "builtin_code": "MINIMUM",
+      "reference_source": "tensorflow/lite/micro/kernels/maximum_minimum.cc",
+      "registration_symbol": "Register_MINIMUM",
+      "resolver_method": "AddMinimum",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "MIRROR_PAD": {
+      "builtin_code": "MIRROR_PAD",
+      "reference_source": "tensorflow/lite/micro/kernels/mirror_pad.cc",
+      "registration_symbol": "Register_MIRROR_PAD",
+      "resolver_method": "AddMirrorPad",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "MUL": {
+      "builtin_code": "MUL",
+      "reference_source": "tensorflow/lite/micro/kernels/mul.cc",
+      "registration_symbol": "Register_MUL",
+      "resolver_method": "AddMul",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "NEG": {
+      "builtin_code": "NEG",
+      "reference_source": "tensorflow/lite/micro/kernels/neg.cc",
+      "registration_symbol": "Register_NEG",
+      "resolver_method": "AddNeg",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "NOT_EQUAL": {
+      "builtin_code": "NOT_EQUAL",
+      "reference_source": "tensorflow/lite/micro/kernels/comparisons.cc",
+      "registration_symbol": "Register_NOT_EQUAL",
+      "resolver_method": "AddNotEqual",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "PACK": {
+      "builtin_code": "PACK",
+      "reference_source": "tensorflow/lite/micro/kernels/pack.cc",
+      "registration_symbol": "Register_PACK",
+      "resolver_method": "AddPack",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "PAD": {
+      "builtin_code": "PAD",
+      "reference_source": "tensorflow/lite/micro/kernels/pad.cc",
+      "registration_symbol": "Register_PAD",
+      "resolver_method": "AddPad",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "PADV2": {
+      "builtin_code": "PADV2",
+      "reference_source": "tensorflow/lite/micro/kernels/pad.cc",
+      "registration_symbol": "Register_PADV2",
+      "resolver_method": "AddPadV2",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "PRELU": {
+      "builtin_code": "PRELU",
+      "reference_source": "tensorflow/lite/micro/kernels/prelu.cc",
+      "registration_symbol": "Register_PRELU",
+      "resolver_method": "AddPrelu",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "QUANTIZE": {
+      "builtin_code": "QUANTIZE",
+      "reference_source": "tensorflow/lite/micro/kernels/quantize.cc",
+      "registration_symbol": "Register_QUANTIZE",
+      "resolver_method": "AddQuantize",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "READ_VARIABLE": {
+      "builtin_code": "READ_VARIABLE",
+      "reference_source": "tensorflow/lite/micro/kernels/read_variable.cc",
+      "registration_symbol": "Register_READ_VARIABLE",
+      "resolver_method": "AddReadVariable",
+      "supported_dtypes": [
+        "RESOURCE"
+      ]
+    },
+    "REDUCE_ALL": {
+      "builtin_code": "REDUCE_ALL",
+      "reference_source": "tensorflow/lite/micro/kernels/reduce.cc",
+      "registration_symbol": "Register_REDUCE_ALL",
+      "resolver_method": "AddReduceAll",
+      "supported_dtypes": [
+        "BOOL",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "REDUCE_MAX": {
+      "builtin_code": "REDUCE_MAX",
+      "reference_source": "tensorflow/lite/micro/kernels/reduce.cc",
+      "registration_symbol": "Register_REDUCE_MAX",
+      "resolver_method": "AddReduceMax",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "REDUCE_MIN": {
+      "builtin_code": "REDUCE_MIN",
+      "reference_source": "tensorflow/lite/micro/kernels/reduce.cc",
+      "registration_symbol": "Register_REDUCE_MIN",
+      "resolver_method": "AddReduceMin",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "RELU": {
+      "builtin_code": "RELU",
+      "reference_source": "tensorflow/lite/micro/kernels/activations.cc",
+      "registration_symbol": "Register_RELU",
+      "resolver_method": "AddRelu",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "RELU6": {
+      "builtin_code": "RELU6",
+      "reference_source": "tensorflow/lite/micro/kernels/activations.cc",
+      "registration_symbol": "Register_RELU6",
+      "resolver_method": "AddRelu6",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "RESHAPE": {
+      "builtin_code": "RESHAPE",
+      "reference_source": "tensorflow/lite/micro/kernels/reshape.cc",
+      "registration_symbol": "Register_RESHAPE",
+      "resolver_method": "AddReshape",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT4",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "RESIZE_BILINEAR": {
+      "builtin_code": "RESIZE_BILINEAR",
+      "reference_source": "tensorflow/lite/micro/kernels/resize_bilinear.cc",
+      "registration_symbol": "Register_RESIZE_BILINEAR",
+      "resolver_method": "AddResizeBilinear",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "RESIZE_NEAREST_NEIGHBOR": {
+      "builtin_code": "RESIZE_NEAREST_NEIGHBOR",
+      "reference_source": "tensorflow/lite/micro/kernels/resize_nearest_neighbor.cc",
+      "registration_symbol": "Register_RESIZE_NEAREST_NEIGHBOR",
+      "resolver_method": "AddResizeNearestNeighbor",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "REVERSE_V2": {
+      "builtin_code": "REVERSE_V2",
+      "reference_source": "tensorflow/lite/micro/kernels/reverse.cc",
+      "registration_symbol": "Register_REVERSE_V2",
+      "resolver_method": "AddReverseV2",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "ROUND": {
+      "builtin_code": "ROUND",
+      "reference_source": "tensorflow/lite/micro/kernels/round.cc",
+      "registration_symbol": "Register_ROUND",
+      "resolver_method": "AddRound",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "RSQRT": {
+      "builtin_code": "RSQRT",
+      "reference_source": "tensorflow/lite/micro/kernels/elementwise.cc",
+      "registration_symbol": "Register_RSQRT",
+      "resolver_method": "AddRsqrt",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "SELECT_V2": {
+      "builtin_code": "SELECT_V2",
+      "reference_source": "tensorflow/lite/micro/kernels/select.cc",
+      "registration_symbol": "Register_SELECT_V2",
+      "resolver_method": "AddSelectV2",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "SHAPE": {
+      "builtin_code": "SHAPE",
+      "reference_source": "tensorflow/lite/micro/kernels/shape.cc",
+      "registration_symbol": "Register_SHAPE",
+      "resolver_method": "AddShape",
+      "supported_dtypes": [
+        "INT32"
+      ]
+    },
+    "SIN": {
+      "builtin_code": "SIN",
+      "reference_source": "tensorflow/lite/micro/kernels/elementwise.cc",
+      "registration_symbol": "Register_SIN",
+      "resolver_method": "AddSin",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "SLICE": {
+      "builtin_code": "SLICE",
+      "reference_source": "tensorflow/lite/micro/kernels/slice.cc",
+      "registration_symbol": "Register_SLICE",
+      "resolver_method": "AddSlice",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    },
+    "SOFTMAX": {
+      "builtin_code": "SOFTMAX",
+      "reference_source": "tensorflow/lite/micro/kernels/softmax.cc",
+      "registration_symbol": "Register_SOFTMAX",
+      "resolver_method": "AddSoftmax",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "SPACE_TO_BATCH_ND": {
+      "builtin_code": "SPACE_TO_BATCH_ND",
+      "reference_source": "tensorflow/lite/micro/kernels/space_to_batch_nd.cc",
+      "registration_symbol": "Register_SPACE_TO_BATCH_ND",
+      "resolver_method": "AddSpaceToBatchNd",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT8"
+      ]
+    },
+    "SPACE_TO_DEPTH": {
+      "builtin_code": "SPACE_TO_DEPTH",
+      "reference_source": "tensorflow/lite/micro/kernels/space_to_depth.cc",
+      "registration_symbol": "Register_SPACE_TO_DEPTH",
+      "resolver_method": "AddSpaceToDepth",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT8"
+      ]
+    },
+    "SPLIT": {
+      "builtin_code": "SPLIT",
+      "reference_source": "tensorflow/lite/micro/kernels/split.cc",
+      "registration_symbol": "Register_SPLIT",
+      "resolver_method": "AddSplit",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "SPLIT_V": {
+      "builtin_code": "SPLIT_V",
+      "reference_source": "tensorflow/lite/micro/kernels/split_v.cc",
+      "registration_symbol": "Register_SPLIT_V",
+      "resolver_method": "AddSplitV",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "SQRT": {
+      "builtin_code": "SQRT",
+      "reference_source": "tensorflow/lite/micro/kernels/elementwise.cc",
+      "registration_symbol": "Register_SQRT",
+      "resolver_method": "AddSqrt",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "SQUARE": {
+      "builtin_code": "SQUARE",
+      "reference_source": "tensorflow/lite/micro/kernels/elementwise.cc",
+      "registration_symbol": "Register_SQUARE",
+      "resolver_method": "AddSquare",
+      "supported_dtypes": [
+        "FLOAT32"
+      ]
+    },
+    "SQUARED_DIFFERENCE": {
+      "builtin_code": "SQUARED_DIFFERENCE",
+      "reference_source": "tensorflow/lite/micro/kernels/squared_difference.cc",
+      "registration_symbol": "Register_SQUARED_DIFFERENCE",
+      "resolver_method": "AddSquaredDifference",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "SQUEEZE": {
+      "builtin_code": "SQUEEZE",
+      "reference_source": "tensorflow/lite/micro/kernels/squeeze.cc",
+      "registration_symbol": "Register_SQUEEZE",
+      "resolver_method": "AddSqueeze",
+      "supported_dtypes": [
+        "STRING"
+      ]
+    },
+    "STRIDED_SLICE": {
+      "builtin_code": "STRIDED_SLICE",
+      "reference_source": "tensorflow/lite/micro/kernels/strided_slice.cc",
+      "registration_symbol": "Register_STRIDED_SLICE",
+      "resolver_method": "AddStridedSlice",
+      "supported_dtypes": [
+        "BOOL",
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "SUB": {
+      "builtin_code": "SUB",
+      "reference_source": "tensorflow/lite/micro/kernels/sub.cc",
+      "registration_symbol": "Register_SUB",
+      "resolver_method": "AddSub",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "SUM": {
+      "builtin_code": "SUM",
+      "reference_source": "tensorflow/lite/micro/kernels/reduce.cc",
+      "registration_symbol": "Register_SUM",
+      "resolver_method": "AddSum",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "SVDF": {
+      "builtin_code": "SVDF",
+      "reference_source": "tensorflow/lite/micro/kernels/svdf.cc",
+      "registration_symbol": "Register_SVDF",
+      "resolver_method": "AddSvdf",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "TANH": {
+      "builtin_code": "TANH",
+      "reference_source": "tensorflow/lite/micro/kernels/tanh.cc",
+      "registration_symbol": "Register_TANH",
+      "resolver_method": "AddTanh",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "TRANSPOSE": {
+      "builtin_code": "TRANSPOSE",
+      "reference_source": "tensorflow/lite/micro/kernels/transpose.cc",
+      "registration_symbol": "Register_TRANSPOSE",
+      "resolver_method": "AddTranspose",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "TRANSPOSE_CONV": {
+      "builtin_code": "TRANSPOSE_CONV",
+      "reference_source": "tensorflow/lite/micro/kernels/transpose_conv.cc",
+      "registration_symbol": "Register_TRANSPOSE_CONV",
+      "resolver_method": "AddTransposeConv",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "UNIDIRECTIONAL_SEQUENCE_LSTM": {
+      "builtin_code": "UNIDIRECTIONAL_SEQUENCE_LSTM",
+      "reference_source": "tensorflow/lite/micro/kernels/unidirectional_sequence_lstm.cc",
+      "registration_symbol": "Register_UNIDIRECTIONAL_SEQUENCE_LSTM",
+      "resolver_method": "AddUnidirectionalSequenceLSTM",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT8"
+      ]
+    },
+    "UNPACK": {
+      "builtin_code": "UNPACK",
+      "reference_source": "tensorflow/lite/micro/kernels/unpack.cc",
+      "registration_symbol": "Register_UNPACK",
+      "resolver_method": "AddUnpack",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT32",
+        "INT8"
+      ]
+    },
+    "VAR_HANDLE": {
+      "builtin_code": "VAR_HANDLE",
+      "reference_source": "tensorflow/lite/micro/kernels/var_handle.cc",
+      "registration_symbol": "Register_VAR_HANDLE",
+      "resolver_method": "AddVarHandle",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT4",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "WHILE": {
+      "builtin_code": "WHILE",
+      "reference_source": "tensorflow/lite/micro/kernels/while.cc",
+      "registration_symbol": "Register_WHILE",
+      "resolver_method": "AddWhile",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT16",
+        "INT4",
+        "INT8",
+        "UINT8"
+      ]
+    },
+    "ZEROS_LIKE": {
+      "builtin_code": "ZEROS_LIKE",
+      "reference_source": "tensorflow/lite/micro/kernels/zeros_like.cc",
+      "registration_symbol": "Register_ZEROS_LIKE",
+      "resolver_method": "AddZerosLike",
+      "supported_dtypes": [
+        "FLOAT32",
+        "INT32",
+        "INT64",
+        "INT8"
+      ]
+    }
+  },
+  "tflm_version": "git-20261119-38a8f0f8"
+}

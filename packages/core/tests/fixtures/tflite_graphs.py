@@ -659,3 +659,497 @@ def build_sized_target_model_bytes(
         subgraph_outputs=[1],
         description="sized_target_fixture",
     )
+
+
+def build_cmsis_nn_optimized_int8_bytes() -> bytes:
+    """Build symmetric per-channel INT8 CNN exercising CMSIS-NN OPTIMIZED kernels."""
+    conv_scales = [0.01 * (i + 1) for i in range(8)]
+    conv_bias_scales = [0.0001 * (i + 1) for i in range(8)]
+    dw_scales = [0.02 * (i + 1) for i in range(8)]
+    dw_bias_scales = [0.0004 * (i + 1) for i in range(8)]
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="input",
+                shape=[1, 8, 8, 3],
+                dtype="INT8",
+                scales=[1.0 / 128.0],
+                zero_points=[-128],
+            ),
+            FlatBufferTensorSpec(
+                name="conv_w",
+                shape=[8, 3, 3, 3],
+                dtype="INT8",
+                scales=conv_scales,
+                zero_points=[0] * 8,
+                quantized_dimension=0,
+                buffer_bytes=bytes([1] * 216),
+            ),
+            FlatBufferTensorSpec(
+                name="conv_b",
+                shape=[8],
+                dtype="INT32",
+                scales=conv_bias_scales,
+                zero_points=[0] * 8,
+                buffer_bytes=bytes(32),
+            ),
+            FlatBufferTensorSpec(
+                name="conv_out",
+                shape=[1, 8, 8, 8],
+                dtype="INT8",
+                scales=[0.02],
+                zero_points=[-128],
+            ),
+            FlatBufferTensorSpec(
+                name="dw_w",
+                shape=[1, 3, 3, 8],
+                dtype="INT8",
+                scales=dw_scales,
+                zero_points=[0] * 8,
+                quantized_dimension=3,
+                buffer_bytes=bytes([2] * 72),
+            ),
+            FlatBufferTensorSpec(
+                name="dw_b",
+                shape=[8],
+                dtype="INT32",
+                scales=dw_bias_scales,
+                zero_points=[0] * 8,
+                buffer_bytes=bytes(32),
+            ),
+            FlatBufferTensorSpec(
+                name="dw_out",
+                shape=[1, 8, 8, 8],
+                dtype="INT8",
+                scales=[0.03],
+                zero_points=[-128],
+            ),
+            FlatBufferTensorSpec(
+                name="pool_out",
+                shape=[1, 1, 1, 8],
+                dtype="INT8",
+                scales=[0.03],
+                zero_points=[-128],
+            ),
+            FlatBufferTensorSpec(
+                name="fc_w",
+                shape=[4, 8],
+                dtype="INT8",
+                scales=[0.03],
+                zero_points=[0],
+                buffer_bytes=bytes([1] * 32),
+            ),
+            FlatBufferTensorSpec(
+                name="fc_b",
+                shape=[4],
+                dtype="INT32",
+                scales=[0.0009],
+                zero_points=[0],
+                buffer_bytes=bytes(16),
+            ),
+            FlatBufferTensorSpec(
+                name="logits",
+                shape=[1, 4],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[-128],
+            ),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(
+                opcode_name="CONV_2D",
+                inputs=[0, 1, 2],
+                outputs=[3],
+                builtin_options_type="Conv2DOptions",
+                builtin_options={
+                    "padding": "SAME",
+                    "stride_w": 1,
+                    "stride_h": 1,
+                    "fused_activation_function": "RELU",
+                },
+            ),
+            FlatBufferOperatorSpec(
+                opcode_name="DEPTHWISE_CONV_2D",
+                inputs=[3, 4, 5],
+                outputs=[6],
+                builtin_options_type="DepthwiseConv2DOptions",
+                builtin_options={
+                    "padding": "SAME",
+                    "stride_w": 1,
+                    "stride_h": 1,
+                    "depth_multiplier": 1,
+                    "fused_activation_function": "RELU6",
+                },
+            ),
+            FlatBufferOperatorSpec(
+                opcode_name="AVERAGE_POOL_2D",
+                inputs=[6],
+                outputs=[7],
+                builtin_options_type="Pool2DOptions",
+                builtin_options={
+                    "padding": "VALID",
+                    "stride_w": 8,
+                    "stride_h": 8,
+                    "filter_width": 8,
+                    "filter_height": 8,
+                },
+            ),
+            FlatBufferOperatorSpec(
+                opcode_name="FULLY_CONNECTED",
+                inputs=[7, 8, 9],
+                outputs=[10],
+                builtin_options_type="FullyConnectedOptions",
+                builtin_options={"fused_activation_function": "NONE", "keep_num_dims": False},
+            ),
+        ],
+        subgraph_inputs=[0],
+        subgraph_outputs=[10],
+        description="cmsis_nn_optimized_int8",
+    )
+
+
+def build_reference_only_ops_bytes() -> bytes:
+    """Build TFLM-supported INT8 fixture whose ops lack CMSIS-NN kernels (REFERENCE)."""
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="x", shape=[1, 4, 4], dtype="INT8", scales=[0.05], zero_points=[0]
+            ),
+            FlatBufferTensorSpec(
+                name="reshaped", shape=[1, 16], dtype="INT8", scales=[0.05], zero_points=[0]
+            ),
+            FlatBufferTensorSpec(
+                name="relued", shape=[1, 16], dtype="INT8", scales=[0.05], zero_points=[0]
+            ),
+            FlatBufferTensorSpec(
+                name="joined", shape=[1, 32], dtype="INT8", scales=[0.05], zero_points=[0]
+            ),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(
+                opcode_name="RESHAPE",
+                inputs=[0],
+                outputs=[1],
+                builtin_options_type="ReshapeOptions",
+                builtin_options={"new_shape": [1, 16]},
+            ),
+            FlatBufferOperatorSpec(opcode_name="RELU", inputs=[1], outputs=[2]),
+            FlatBufferOperatorSpec(
+                opcode_name="CONCATENATION",
+                inputs=[2, 1],
+                outputs=[3],
+                builtin_options_type="ConcatenationOptions",
+                builtin_options={"axis": 1, "fused_activation_function": "NONE"},
+            ),
+        ],
+        subgraph_inputs=[0],
+        subgraph_outputs=[3],
+        description="reference_only_ops",
+    )
+
+
+def build_unsupported_builtin_op_bytes() -> bytes:
+    """Build fixture containing a builtin operator absent from TFLM (NON_MAX_SUPPRESSION_V4)."""
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(name="boxes", shape=[4, 4], dtype="FLOAT32"),
+            FlatBufferTensorSpec(name="scores", shape=[4], dtype="FLOAT32"),
+            FlatBufferTensorSpec(
+                name="max_output_size", shape=[], dtype="INT32", buffer_bytes=bytes(4)
+            ),
+            FlatBufferTensorSpec(
+                name="iou_threshold", shape=[], dtype="FLOAT32", buffer_bytes=bytes(4)
+            ),
+            FlatBufferTensorSpec(
+                name="score_threshold", shape=[], dtype="FLOAT32", buffer_bytes=bytes(4)
+            ),
+            FlatBufferTensorSpec(name="selected_indices", shape=[2], dtype="INT32"),
+            FlatBufferTensorSpec(name="selected_scores", shape=[2], dtype="FLOAT32"),
+            FlatBufferTensorSpec(name="valid_outputs", shape=[1], dtype="INT32"),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(
+                opcode_name="NON_MAX_SUPPRESSION_V4",
+                inputs=[0, 1, 2, 3, 4],
+                outputs=[5, 6, 7],
+            )
+        ],
+        subgraph_inputs=[0, 1],
+        subgraph_outputs=[5, 6, 7],
+        description="unsupported_builtin_nms_v4",
+    )
+
+
+def build_custom_op_bytes() -> bytes:
+    """Build fixture containing a CUSTOM operator (EdgeForgeCustomNorm)."""
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="in_q", shape=[1, 16], dtype="INT8", scales=[0.05], zero_points=[0]
+            ),
+            FlatBufferTensorSpec(
+                name="out_q", shape=[1, 16], dtype="INT8", scales=[0.05], zero_points=[0]
+            ),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(
+                opcode_name="CUSTOM",
+                custom_code="EdgeForgeCustomNorm",
+                inputs=[0],
+                outputs=[1],
+            )
+        ],
+        subgraph_inputs=[0],
+        subgraph_outputs=[1],
+        description="custom_op_fixture",
+    )
+
+
+def build_int8_float_leak_bytes() -> bytes:
+    """Build INT8 model containing internal DEQUANTIZE -> FLOAT32 SOFTMAX -> QUANTIZE leak."""
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="in_q",
+                shape=[1, 4, 4, 3],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[-128],
+            ),
+            FlatBufferTensorSpec(
+                name="conv_w",
+                shape=[4, 3, 3, 3],
+                dtype="INT8",
+                scales=[0.02] * 4,
+                zero_points=[0] * 4,
+                quantized_dimension=0,
+                buffer_bytes=bytes([1] * 108),
+            ),
+            FlatBufferTensorSpec(
+                name="conv_b",
+                shape=[4],
+                dtype="INT32",
+                scales=[0.001] * 4,
+                zero_points=[0] * 4,
+                buffer_bytes=bytes(16),
+            ),
+            FlatBufferTensorSpec(
+                name="conv_q",
+                shape=[1, 4, 4, 4],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+            ),
+            FlatBufferTensorSpec(name="leak_f32_in", shape=[1, 4, 4, 4], dtype="FLOAT32"),
+            FlatBufferTensorSpec(name="leak_f32_out", shape=[1, 4, 4, 4], dtype="FLOAT32"),
+            FlatBufferTensorSpec(
+                name="re_q",
+                shape=[1, 4, 4, 4],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+            ),
+            FlatBufferTensorSpec(
+                name="out_q",
+                shape=[1, 4, 4, 4],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+            ),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(
+                opcode_name="CONV_2D",
+                inputs=[0, 1, 2],
+                outputs=[3],
+                builtin_options_type="Conv2DOptions",
+                builtin_options={"padding": "SAME", "stride_w": 1, "stride_h": 1},
+            ),
+            FlatBufferOperatorSpec(opcode_name="DEQUANTIZE", inputs=[3], outputs=[4]),
+            FlatBufferOperatorSpec(opcode_name="SOFTMAX", inputs=[4], outputs=[5]),
+            FlatBufferOperatorSpec(opcode_name="QUANTIZE", inputs=[5], outputs=[6]),
+            FlatBufferOperatorSpec(opcode_name="RELU", inputs=[6], outputs=[7]),
+        ],
+        subgraph_inputs=[0],
+        subgraph_outputs=[7],
+        description="int8_float_leak",
+    )
+
+
+def build_tensor_64bit_bytes() -> bytes:
+    """Build fixture containing INT64 and FLOAT64 tensors flagged as 64-bit hazards."""
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(name="lhs_i64", shape=[1, 8], dtype="INT64"),
+            FlatBufferTensorSpec(name="rhs_i64", shape=[8], dtype="INT64", buffer_bytes=bytes(64)),
+            FlatBufferTensorSpec(name="out_i64", shape=[1, 8], dtype="INT64"),
+            FlatBufferTensorSpec(name="in_f64", shape=[1, 8], dtype="FLOAT64"),
+            FlatBufferTensorSpec(name="out_f64", shape=[1, 8], dtype="FLOAT64"),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(opcode_name="ADD", inputs=[0, 1], outputs=[2]),
+            FlatBufferOperatorSpec(opcode_name="RELU", inputs=[3], outputs=[4]),
+        ],
+        subgraph_inputs=[0, 3],
+        subgraph_outputs=[2, 4],
+        description="tensor_64bit_fixture",
+    )
+
+
+def build_unsupported_dtype_combo_bytes() -> bytes:
+    """Build fixture with mismatched INT8/FLOAT32 CONV_2D and unsupported FLOAT16 CONV_2D."""
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="in_q", shape=[1, 4, 4, 3], dtype="INT8", scales=[0.05], zero_points=[0]
+            ),
+            FlatBufferTensorSpec(
+                name="w_f32",
+                shape=[4, 3, 3, 3],
+                dtype="FLOAT32",
+                buffer_bytes=bytes(432),
+            ),
+            FlatBufferTensorSpec(
+                name="out_q", shape=[1, 4, 4, 4], dtype="INT8", scales=[0.05], zero_points=[0]
+            ),
+            FlatBufferTensorSpec(name="in_f16", shape=[1, 4, 4, 3], dtype="FLOAT16"),
+            FlatBufferTensorSpec(
+                name="w_f16",
+                shape=[4, 3, 3, 3],
+                dtype="FLOAT16",
+                buffer_bytes=bytes(216),
+            ),
+            FlatBufferTensorSpec(name="out_f16", shape=[1, 4, 4, 4], dtype="FLOAT16"),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[0, 1, -1], outputs=[2]),
+            FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[3, 4, -1], outputs=[5]),
+        ],
+        subgraph_inputs=[0, 3],
+        subgraph_outputs=[2, 5],
+        description="unsupported_dtype_combo",
+    )
+
+
+def build_dynamic_shape_compat_bytes() -> bytes:
+    """Build INT8 CONV_2D fixture with dynamic batch dimension (-1)."""
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="dyn_in",
+                shape=[-1, 8, 8, 3],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[-128],
+            ),
+            FlatBufferTensorSpec(
+                name="conv_w",
+                shape=[4, 3, 3, 3],
+                dtype="INT8",
+                scales=[0.02] * 4,
+                zero_points=[0] * 4,
+                quantized_dimension=0,
+                buffer_bytes=bytes([1] * 108),
+            ),
+            FlatBufferTensorSpec(
+                name="conv_b",
+                shape=[4],
+                dtype="INT32",
+                scales=[0.001] * 4,
+                zero_points=[0] * 4,
+                buffer_bytes=bytes(16),
+            ),
+            FlatBufferTensorSpec(
+                name="dyn_out",
+                shape=[-1, 8, 8, 4],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[-128],
+            ),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(
+                opcode_name="CONV_2D",
+                inputs=[0, 1, 2],
+                outputs=[3],
+                builtin_options_type="Conv2DOptions",
+                builtin_options={"padding": "SAME", "stride_w": 1, "stride_h": 1},
+            )
+        ],
+        subgraph_inputs=[0],
+        subgraph_outputs=[3],
+        description="dynamic_shape_compat",
+    )
+
+
+def build_unknown_opcode_bytes() -> bytes:
+    """Build synthetic .tflite FlatBuffer with an unmapped extended builtin opcode (9999)."""
+    builder = flatbuffers.Builder(1024)
+
+    OperatorCodeStart(builder)
+    OperatorCodeAddDeprecatedBuiltinCode(builder, BuiltinOperator.PLACEHOLDER_FOR_GREATER_OP_CODES)
+    OperatorCodeAddVersion(builder, 1)
+    OperatorCodeAddBuiltinCode(builder, 9999)
+    oc_off = OperatorCodeEnd(builder)
+    oc_vec = _pack_uoffset_vector(ModelStartOperatorCodesVector, builder, [oc_off])
+
+    BufferStart(builder)
+    buf0 = BufferEnd(builder)
+    buf_vec = _pack_uoffset_vector(ModelStartBuffersVector, builder, [buf0])
+
+    t_offsets: list[int] = []
+    for name in ("u_in", "u_out"):
+        name_off = int(builder.CreateString(name))
+        shape_off = _pack_i32_vector(TensorStartShapeVector, builder, [1, 8])
+        QuantizationParametersStartScaleVector(builder, 1)
+        builder.PrependFloat32(0.05)
+        sc_off = int(builder.EndVector())
+        QuantizationParametersStartZeroPointVector(builder, 1)
+        builder.PrependInt64(0)
+        zp_off = int(builder.EndVector())
+        QuantizationParametersStart(builder)
+        QuantizationParametersAddScale(builder, sc_off)
+        QuantizationParametersAddZeroPoint(builder, zp_off)
+        QuantizationParametersAddQuantizedDimension(builder, 0)
+        q_off = QuantizationParametersEnd(builder)
+
+        TensorStart(builder)
+        TensorAddShape(builder, shape_off)
+        TensorAddType(builder, TensorType.INT8)
+        TensorAddBuffer(builder, 0)
+        TensorAddName(builder, name_off)
+        TensorAddQuantization(builder, q_off)
+        t_offsets.append(TensorEnd(builder))
+    t_vec = _pack_uoffset_vector(SubGraphStartTensorsVector, builder, t_offsets)
+    sg_in = _pack_i32_vector(SubGraphStartInputsVector, builder, [0])
+    sg_out = _pack_i32_vector(SubGraphStartOutputsVector, builder, [1])
+
+    op_in = _pack_i32_vector(OperatorStartInputsVector, builder, [0])
+    op_out = _pack_i32_vector(OperatorStartOutputsVector, builder, [1])
+    OperatorStart(builder)
+    OperatorAddOpcodeIndex(builder, 0)
+    OperatorAddInputs(builder, op_in)
+    OperatorAddOutputs(builder, op_out)
+    op_off = OperatorEnd(builder)
+    ops_vec = _pack_uoffset_vector(SubGraphStartOperatorsVector, builder, [op_off])
+
+    sg_name = int(builder.CreateString("main"))
+    SubGraphStart(builder)
+    SubGraphAddTensors(builder, t_vec)
+    SubGraphAddInputs(builder, sg_in)
+    SubGraphAddOutputs(builder, sg_out)
+    SubGraphAddOperators(builder, ops_vec)
+    SubGraphAddName(builder, sg_name)
+    sg_off = SubGraphEnd(builder)
+    sgs_vec = _pack_uoffset_vector(ModelStartSubgraphsVector, builder, [sg_off])
+
+    desc_off = int(builder.CreateString("unknown_opcode_9999"))
+    ModelStart(builder)
+    ModelAddVersion(builder, 3)
+    ModelAddOperatorCodes(builder, oc_vec)
+    ModelAddSubgraphs(builder, sgs_vec)
+    ModelAddDescription(builder, desc_off)
+    ModelAddBuffers(builder, buf_vec)
+    root_off = ModelEnd(builder)
+    FinishModelBuffer(builder, root_off)
+    return bytes(builder.Output())

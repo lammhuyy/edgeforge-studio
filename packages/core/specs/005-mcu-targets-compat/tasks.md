@@ -25,7 +25,7 @@ description: "Actionable, dependency-ordered tasks for 005-mcu-targets-compat"
 
 **Purpose**: Ensure runtime data packaging and target/data directories are configured before feature work begins.
 
-- [ ] T001 Configure `[tool.setuptools.package-data]` (`edgeforge_core = ["data/*.json"]`) in `pyproject.toml` and create package/data directories `src/edgeforge_core/data/` and `zoo/mcu_targets/`
+- [X] T001 Configure `[tool.setuptools.package-data]` (`edgeforge_core = ["data/*.json"]`) in `pyproject.toml` and create package/data directories `src/edgeforge_core/data/` and `zoo/mcu_targets/`
 
 ---
 
@@ -35,10 +35,10 @@ description: "Actionable, dependency-ordered tasks for 005-mcu-targets-compat"
 
 **⚠️ CRITICAL**: No user story implementation commits may land until this phase completes and `make contracts-check` passes.
 
-- [ ] T002 Update `../../contracts/zoo-manifest/schemas/mcu-target.schema.json` to add strictly optional v1.3.0 metadata properties (`display_name`, `description`, `part_number`, `datasheet_url`, `margin_threshold_pct`) while leaving `required` and `additionalProperties: false` unchanged per `contracts/contract-traceability.md`
-- [ ] T003 [P] Update `../../contracts/zoo-manifest/CONTRACT.md` to bump `Schema Version` from `1.2.0` to `1.3.0` and document the optional additive MCU target metadata fields
-- [ ] T004 [P] Add valid v1.3.0 fixture `../../contracts/zoo-manifest/fixtures/valid/mcu-target--at32f435zmt7-v1.3.yaml` and invalid fixture `../../contracts/zoo-manifest/fixtures/invalid/mcu-target--v1.3-bad-margin-threshold.yaml` per `contracts/contract-traceability.md`
-- [ ] T005 Run `make contracts-check` from repository root (`../../`) and verify all 8 contracts (`zoo-manifest` v1.3.0, `run-record` v1.4.0, `core-facade` v1.4.0, and existing fixtures) pass before starting `packages/core` implementation (depends on T002, T003, T004)
+- [X] T002 Update `../../contracts/zoo-manifest/schemas/mcu-target.schema.json` to add strictly optional v1.3.0 metadata properties (`display_name`, `description`, `part_number`, `datasheet_url`, `margin_threshold_pct`) while leaving `required` and `additionalProperties: false` unchanged per `contracts/contract-traceability.md`
+- [X] T003 [P] Update `../../contracts/zoo-manifest/CONTRACT.md` to bump `Schema Version` from `1.2.0` to `1.3.0` and document the optional additive MCU target metadata fields
+- [X] T004 [P] Add valid v1.3.0 fixture `../../contracts/zoo-manifest/fixtures/valid/mcu-target--at32f435zmt7-v1.3.yaml` and invalid fixture `../../contracts/zoo-manifest/fixtures/invalid/mcu-target--v1.3-bad-margin-threshold.yaml` per `contracts/contract-traceability.md`
+- [X] T005 Run `make contracts-check` from repository root (`../../`) and verify all 8 contracts (`zoo-manifest` v1.3.0, `run-record` v1.4.0, `core-facade` v1.4.0, and existing fixtures) pass before starting `packages/core` implementation (depends on T002, T003, T004)
 
 **Checkpoint**: Contract foundation verified (`make contracts-check` green); US1 and US2 can now proceed in parallel.
 

@@ -4,21 +4,31 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 
 from edgeforge_core.arena_estimator import ArenaEstimateResult
+from edgeforge_core.mcu_targets import McuTargetProfile
+from edgeforge_core.ops_compat import (
+    ModelCompatibilitySummary,
+    analyze_model_compatibility,
+    format_remediation_hint,
+)
 from edgeforge_core.provenance import (
     SAFE_ID_PATTERN,
     ArenaEstimatesSection,
     ArenaLowerBoundEstimate,
     ArenaPlannedEstimate,
     FlashEstimateSection,
+    OperatorClassification,
     ProfileOperatorEntry,
     ProfileReport,
     ProfileTensorEntry,
     ProfileVariantName,
+    TargetVerdictEntry,
     TensorQuantizationEntry,
 )
 from edgeforge_core.tflite_flatbuffer import TfliteModelInspection
+from edgeforge_core.verdict import evaluate_targets
 
 STATIC_PROFILE_DISCLAIMER = (
     "All memory and compute figures are static analysis estimates only. Neither TensorFlow nor "
@@ -122,10 +132,34 @@ def build_profile_report(
     model_id: str,
     run_id: str,
     variant: ProfileVariantName | None = None,
+    compatibility: ModelCompatibilitySummary | None = None,
+    target_verdicts: Sequence[TargetVerdictEntry] | None = None,
+    targets: Sequence[McuTargetProfile] | None = None,
 ) -> ProfileReport:
-    """Assemble a contract-valid ProfileReport (run-record v1.4.0) with honest defaults."""
+    """Assemble a contract-valid ProfileReport (run-record v1.4.0) with compatibility & verdicts."""
     resolved_variant = variant or infer_variant_from_inspection(inspection)
     primary_tensors = inspection.primary_subgraph_tensors or inspection.tensors
+    target_list = list(targets) if targets else []
+
+    resolved_compat = (
+        compatibility
+        if compatibility is not None
+        else analyze_model_compatibility(
+            inspection,
+            targets=target_list or None,
+            variant=resolved_variant,
+        )
+    )
+    flash_bytes = max(1, inspection.file_size_bytes)
+    resolved_verdicts = (
+        list(target_verdicts)
+        if target_verdicts is not None
+        else (
+            evaluate_targets(target_list, flash_used_bytes=flash_bytes, arena=arena)
+            if target_list
+            else []
+        )
+    )
 
     disclaimer_parts = [STATIC_PROFILE_DISCLAIMER]
     if arena.has_dynamic_shapes:
@@ -134,24 +168,37 @@ def build_profile_report(
         disclaimer_parts.append(MULTI_SUBGRAPH_DISCLAIMER_NOTE)
     if any(step.builtin_code == "CUSTOM" for step in arena.operator_steps):
         disclaimer_parts.append(CUSTOM_OP_DISCLAIMER_NOTE)
+    if resolved_compat.model_level_warnings:
+        model_warn_text = format_remediation_hint(resolved_compat.model_level_warnings)
+        if model_warn_text:
+            disclaimer_parts.append(f"Model-level hazards: {model_warn_text}")
     disclaimer = " ".join(disclaimer_parts)
 
-    operator_entries = [
-        ProfileOperatorEntry(
-            index=step.index,
-            builtin_code=step.builtin_code,
-            version=step.version,
-            custom_op_name=step.custom_op_name,
-            classification="UNKNOWN",
-            remediation_hint=None,
-            output_size_bytes=step.output_size_bytes,
-            live_set_bytes=step.live_set_bytes,
-            macs=step.macs,
-            flops=step.flops,
-            is_peak=step.is_peak,
+    decisions_by_index = {d.index: d for d in resolved_compat.decisions}
+    operator_entries: list[ProfileOperatorEntry] = []
+    for step in arena.operator_steps:
+        decision = decisions_by_index.get(step.index)
+        classification: OperatorClassification = (
+            decision.classification if decision is not None else "UNKNOWN"
         )
-        for step in arena.operator_steps
-    ]
+        remediation_hint = (
+            format_remediation_hint(decision.warnings) if decision is not None else None
+        )
+        operator_entries.append(
+            ProfileOperatorEntry(
+                index=step.index,
+                builtin_code=step.builtin_code,
+                version=step.version,
+                custom_op_name=step.custom_op_name,
+                classification=classification,
+                remediation_hint=remediation_hint,
+                output_size_bytes=step.output_size_bytes,
+                live_set_bytes=step.live_set_bytes,
+                macs=step.macs,
+                flops=step.flops,
+                is_peak=step.is_peak,
+            )
+        )
 
     tensor_entries = [
         ProfileTensorEntry(
@@ -190,7 +237,6 @@ def build_profile_report(
         persistent_and_scratch_note=PERSISTENT_AND_SCRATCH_NOTE,
     )
 
-    flash_bytes = max(1, inspection.file_size_bytes)
     flash_section = FlashEstimateSection(bytes=flash_bytes)
 
     return ProfileReport(
@@ -201,7 +247,7 @@ def build_profile_report(
         model_sha256=inspection.model_sha256,
         analysis_mode="static_analysis_only",
         estimate_disclaimer=disclaimer,
-        tflm_ops_list_version="not_evaluated",
+        tflm_ops_list_version=resolved_compat.tflm_ops_list_version,
         model_file_size_bytes=flash_bytes,
         parameter_count=inspection.parameter_count,
         total_buffer_bytes=inspection.total_buffer_bytes,
@@ -214,7 +260,7 @@ def build_profile_report(
         tensors=tensor_entries,
         arena_estimates=arena_section,
         flash_estimate=flash_section,
-        target_verdicts=[],
+        target_verdicts=resolved_verdicts,
     )
 
 
@@ -249,6 +295,7 @@ def format_profile_summary(report: ProfileReport) -> str:
         f"- Run ID: `{report.run_id}`",
         f"- Model SHA-256: `{report.model_sha256}`",
         f"- Analysis Mode: `{report.analysis_mode}`",
+        f"- TFLM Ops Catalog Version: `{report.tflm_ops_list_version}`",
         f"- Subgraph Inputs: `{report.subgraph_inputs or []}`",
         f"- Subgraph Outputs: `{report.subgraph_outputs or []}`",
         f"- Parameter Count (constants): `{report.parameter_count:,}`",
@@ -280,11 +327,33 @@ def format_profile_summary(report: ProfileReport) -> str:
     ]
     if ae.persistent_and_scratch_note:
         lines.append(f"- **Persistent & Scratch Buffers**: {ae.persistent_and_scratch_note}")
-    lines.append(
-        "- **Out-of-Scope Fields**: `target_verdicts=[]`, "
-        f"`tflm_ops_list_version={report.tflm_ops_list_version!r}`, "
-        "`operators[].classification='UNKNOWN'`."
-    )
+    if not report.target_verdicts:
+        lines.append(
+            "- **MCU Target Evaluation**: `target_verdicts=[]` (no `--target` profile supplied; "
+            "operators classified conservatively without target CMSIS-NN/DSP acceleration)."
+        )
+
+    lines.extend(["", "## MCU Target Fit Verdicts", ""])
+    if not report.target_verdicts:
+        lines.append(
+            "_No MCU targets evaluated (pass `--target <name>` to evaluate Flash/SRAM verdicts)._"
+        )
+    else:
+        lines.extend(
+            [
+                "| Target | Verdict | Limiting Resource | Margin % (Threshold) | "
+                "Flash Used / Budget (B) | SRAM Used / Avail (B) |",
+                "|---|---|---|---:|---:|---:|",
+            ]
+        )
+        for tv in report.target_verdicts:
+            lines.append(
+                f"| `{tv.target_name}` | **{tv.verdict_label}** | {tv.limiting_resource} | "
+                f"{tv.margin_pct:.2f}% (<{tv.margin_threshold_pct:g}%) | "
+                f"{tv.flash_used_bytes:,} / {tv.flash_budget_bytes:,} | "
+                f"{tv.sram_used_bytes:,} / {tv.sram_available_bytes:,} |"
+            )
+
     lines.extend(["", "## Operators (Execution Order)", ""])
 
     if not report.operators:
@@ -292,9 +361,9 @@ def format_profile_summary(report: ProfileReport) -> str:
     else:
         lines.extend(
             [
-                "| Index | Builtin Code | Version | Custom Op | Output (B) | "
-                "Live Set (B) | MACs (est.) | FLOPs (est.) | Peak |",
-                "|---:|---|---:|---|---:|---:|---:|---:|---|",
+                "| Index | Builtin Code | Version | Custom Op | Classification | "
+                "Output (B) | Live Set (B) | MACs (est.) | FLOPs (est.) | Peak |",
+                "|---:|---|---:|---|---|---:|---:|---:|---:|---|",
             ]
         )
         for op in report.operators:
@@ -305,8 +374,47 @@ def format_profile_summary(report: ProfileReport) -> str:
             flops_val = op.flops if op.flops is not None else 0
             lines.append(
                 f"| {op.index} | `{op.builtin_code}` | {op.version} | {custom_str} | "
-                f"{op.output_size_bytes:,} | {op.live_set_bytes:,} | "
-                f"{op.macs:,} | {flops_val:,} | {peak_marker} |"
+                f"`{op.classification}` | {op.output_size_bytes:,} | "
+                f"{op.live_set_bytes:,} | {op.macs:,} | {flops_val:,} | {peak_marker} |"
+            )
+
+    class_counts: dict[OperatorClassification, int] = {
+        "OPTIMIZED": 0,
+        "REFERENCE": 0,
+        "UNSUPPORTED": 0,
+        "UNKNOWN": 0,
+    }
+    for op in report.operators:
+        class_counts[op.classification] += 1
+
+    lines.extend(
+        [
+            "",
+            "## Operator Compatibility Summary & Warnings",
+            "",
+            f"- Catalog Version: `{report.tflm_ops_list_version}`",
+            "- Classification Counts: "
+            f"OPTIMIZED={class_counts['OPTIMIZED']}, "
+            f"REFERENCE={class_counts['REFERENCE']}, "
+            f"UNSUPPORTED={class_counts['UNSUPPORTED']}, "
+            f"UNKNOWN={class_counts['UNKNOWN']}",
+            "",
+        ]
+    )
+    warn_ops = [op for op in report.operators if op.remediation_hint is not None]
+    if not warn_ops:
+        lines.append("_No operator compatibility warnings._")
+    else:
+        lines.extend(
+            [
+                "| Index | Builtin Code | Classification | Diagnostics & Remediation |",
+                "|---:|---|---|---|",
+            ]
+        )
+        for op in warn_ops:
+            safe_hint = (op.remediation_hint or "").replace("|", "/")
+            lines.append(
+                f"| {op.index} | `{op.builtin_code}` | `{op.classification}` | {safe_hint} |"
             )
 
     lines.extend(

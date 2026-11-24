@@ -8,6 +8,7 @@ from typing import Any
 
 from referencing import Registry
 
+from edgeforge_core.ops_compat import load_tflm_ops_catalog
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.evaluate import run_evaluate_stage
 from edgeforge_core.stages.profile import run_profile_stage
@@ -277,6 +278,7 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
         ws.model_id,
         run_id=run_id,
         variant="int8_full",
+        targets=["cortex_m7_512k", "at32f435zmt7"],
         workspace_root=ws.workspace_root,
         zoo_root=ws.zoo_dir,
         artifacts_root=ws.artifacts_dir,
@@ -292,6 +294,7 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
     assert summary_file.is_file()
     assert manifest_file.is_file()
 
+    expected_catalog, _ = load_tflm_ops_catalog()
     profile_payload = json.loads(profile_file.read_text(encoding="utf-8"))
     validate_against_contract_schema(
         profile_payload,
@@ -300,8 +303,11 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
     )
     assert profile_payload["schema_version"] == "1.4.0"
     assert profile_payload["analysis_mode"] == "static_analysis_only"
-    assert profile_payload["tflm_ops_list_version"] == "not_evaluated"
-    assert profile_payload["target_verdicts"] == []
+    assert profile_payload["tflm_ops_list_version"] == expected_catalog.tflm_version
+    assert [tv["target_name"] for tv in profile_payload["target_verdicts"]] == [
+        "cortex_m7_512k",
+        "at32f435zmt7",
+    ]
     ae = profile_payload["arena_estimates"]
     assert ae["lower_bound"]["label"] == "estimate"
     assert ae["planned_estimate"]["label"] == "estimate"
@@ -311,8 +317,13 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
     fe = profile_payload["flash_estimate"]
     assert fe["label"] == "estimate"
     assert fe["folded_into_arena"] is False
-    assert all(op["classification"] == "UNKNOWN" for op in profile_payload["operators"])
-    assert all(op["remediation_hint"] is None for op in profile_payload["operators"])
+    assert len(profile_payload["operators"]) > 0
+    assert any(
+        op["classification"] in ("OPTIMIZED", "REFERENCE") for op in profile_payload["operators"]
+    )
+    for op in profile_payload["operators"]:
+        if op["classification"] != "OPTIMIZED":
+            assert isinstance(op["remediation_hint"], str) and op["remediation_hint"]
 
     manifest_payload = json.loads(manifest_file.read_text(encoding="utf-8"))
     validate_against_contract_schema(
@@ -322,9 +333,17 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
     )
     assert manifest_payload["schema_version"] == "1.4.0"
     assert manifest_payload["stage"] == "profile"
+    assert manifest_payload["tool_versions"]["tflm_ops_list"] == expected_catalog.tflm_version
     assert "python" in manifest_payload["tool_versions"]
     assert "tflite_schema" in manifest_payload["tool_versions"]
     assert "core.flatbuffers" in manifest_payload["tool_versions"]
     assert "edgeforge_core" in manifest_payload["tool_versions"]
+    in_names = {inp["name"] for inp in manifest_payload["inputs"]}
+    assert {
+        "int8_full_tflite",
+        "tflm_ops_catalog",
+        "mcu_target_cortex_m7_512k",
+        "mcu_target_at32f435zmt7",
+    }.issubset(in_names)
     out_names = {out["name"] for out in manifest_payload["outputs"]}
     assert {"profile_json", "profile_summary"}.issubset(out_names)

@@ -304,6 +304,35 @@ def profile_cmd(
         Path | None,
         typer.Option("--model-path", help="Explicit .tflite file path to profile"),
     ] = None,
+    mcu_targets: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--target",
+            help="MCU target profile name (repeatable, comma-separated, or 'all')",
+        ),
+    ] = None,
+    targets_dir: Annotated[
+        Path | None,
+        typer.Option("--targets-dir", help="Override zoo/mcu_targets directory"),
+    ] = None,
+    reserved_sram_pct: Annotated[
+        float | None,
+        typer.Option(
+            "--reserved-sram-pct",
+            help="Override target reserved SRAM percentage [0..90]",
+        ),
+    ] = None,
+    margin_threshold_pct: Annotated[
+        float | None,
+        typer.Option(
+            "--margin-threshold-pct",
+            help="Override tight-margin threshold percentage (0..90]",
+        ),
+    ] = None,
+    ops_catalog: Annotated[
+        Path | None,
+        typer.Option("--ops-catalog", help="Override TFLM operator catalog JSON path"),
+    ] = None,
     seed: Annotated[int, typer.Option("--seed", help="Deterministic provenance seed")] = 42,
     force: Annotated[
         bool, typer.Option("--force", help="Recompute profile ignoring cache")
@@ -321,12 +350,22 @@ def profile_cmd(
     ] = None,
 ) -> None:
     """Statically parse a .tflite model and estimate Flash, liveness lower bound, and arena."""
+    parsed_targets = (
+        [part.strip() for item in mcu_targets for part in item.split(",")]
+        if mcu_targets is not None
+        else None
+    )
     env = run_profile_stage(
         target,
         run_id=run_id,
         variant=variant,
         model_path=model_path,
         output_path=output,
+        targets=parsed_targets,
+        targets_root=targets_dir,
+        reserved_sram_pct=reserved_sram_pct,
+        margin_threshold_pct=margin_threshold_pct,
+        ops_catalog_path=ops_catalog,
         seed=seed,
         force=force,
         workspace_root=workspace_dir,

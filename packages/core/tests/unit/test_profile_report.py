@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from edgeforge_core.arena_estimator import estimate_tensor_arena
+from edgeforge_core.mcu_targets import load_mcu_target_by_name
+from edgeforge_core.ops_compat import load_tflm_ops_catalog
 from edgeforge_core.profile_report import (
     CUSTOM_OP_DISCLAIMER_NOTE,
     MULTI_SUBGRAPH_DISCLAIMER_NOTE,
@@ -12,6 +14,7 @@ from edgeforge_core.profile_report import (
 from edgeforge_core.tflite_flatbuffer import inspect_tflite_bytes
 from tests.conftest import REPO_ROOT
 from tests.fixtures.tflite_graphs import (
+    build_cmsis_nn_optimized_int8_bytes,
     build_cnn_with_options_and_optional_bias_bytes,
     build_custom_and_extended_ops_bytes,
     build_multi_subgraph_model_bytes,
@@ -32,11 +35,12 @@ def test_profile_report_estimate_labels_honesty_and_segregation() -> None:
         run_id="run_unit_001",
     )
 
+    expected_catalog, _ = load_tflm_ops_catalog()
     assert report.schema_version == "1.4.0"
     assert report.variant == "int8_full"
     assert report.analysis_mode == "static_analysis_only"
     assert CUSTOM_OP_DISCLAIMER_NOTE not in report.estimate_disclaimer
-    assert report.tflm_ops_list_version == "not_evaluated"
+    assert report.tflm_ops_list_version == expected_catalog.tflm_version
     assert report.target_verdicts == []
     assert report.flash_estimate.label == "estimate"
     assert report.flash_estimate.bytes == insp.file_size_bytes
@@ -56,8 +60,8 @@ def test_profile_report_estimate_labels_honesty_and_segregation() -> None:
     assert "cmsis-nn" in ae.persistent_and_scratch_note.lower()
     assert "interpreter" in ae.persistent_and_scratch_note.lower()
 
-    assert all(op.classification == "UNKNOWN" for op in report.operators)
-    assert all(op.remediation_hint is None for op in report.operators)
+    assert all(op.classification == "REFERENCE" for op in report.operators)
+    assert all(op.remediation_hint is not None for op in report.operators)
     peak_ops = [op for op in report.operators if op.is_peak]
     assert len(peak_ops) == 1
     assert peak_ops[0].index == report.peak_operator_index
@@ -196,3 +200,36 @@ def test_profile_report_custom_op_and_multi_subgraph_disclosures() -> None:
     assert multi_report.arena_estimates.planned_estimate.bytes == 80
     assert MULTI_SUBGRAPH_DISCLAIMER_NOTE in multi_report.estimate_disclaimer
     assert "multiple subgraphs" in format_profile_summary(multi_report).lower()
+
+
+def test_profile_report_with_targets_populates_verdicts_and_summary_tables() -> None:
+    """Passing MCU targets populates target_verdicts, OPTIMIZED ops, and verdict tables."""
+    t_m7, _ = load_mcu_target_by_name("cortex_m7_512k")
+    t_at32, _ = load_mcu_target_by_name("at32f435zmt7")
+    expected_catalog, _ = load_tflm_ops_catalog()
+
+    insp = inspect_tflite_bytes(build_cmsis_nn_optimized_int8_bytes())
+    arena = estimate_tensor_arena(insp)
+    report = build_profile_report(
+        insp,
+        arena,
+        model_id="opt_cnn",
+        run_id="run_unit_007",
+        targets=[t_m7, t_at32],
+    )
+
+    assert report.tflm_ops_list_version == expected_catalog.tflm_version
+    assert [tv.target_name for tv in report.target_verdicts] == ["cortex_m7_512k", "at32f435zmt7"]
+    assert all(tv.verdict == "FITS" for tv in report.target_verdicts)
+    assert [op.classification for op in report.operators] == ["OPTIMIZED"] * 4
+    assert all(op.remediation_hint is None for op in report.operators)
+
+    summary = format_profile_summary(report)
+    assert "## MCU Target Fit Verdicts" in summary
+    assert "## Operator Compatibility Summary & Warnings" in summary
+    assert expected_catalog.tflm_version in summary
+    assert "cortex_m7_512k" in summary
+    assert "at32f435zmt7" in summary
+    assert "No operator compatibility warnings." in summary
+    assert "Flash Size (estimate)" in summary
+    assert "SRAM Planned Arena (estimate)" in summary

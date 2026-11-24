@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import platform
 import re
 import time
@@ -28,6 +29,13 @@ from edgeforge_core.errors import (
     build_stage_failure_error,
 )
 from edgeforge_core.manifest import load_zoo_model_by_id
+from edgeforge_core.mcu_targets import McuTargetProfile, resolve_mcu_targets
+from edgeforge_core.ops_compat import (
+    TflmOpsCatalog,
+    analyze_model_compatibility,
+    discover_default_catalog_path,
+    load_tflm_ops_catalog,
+)
 from edgeforge_core.profile_report import (
     build_profile_report,
     format_profile_summary,
@@ -54,6 +62,7 @@ from edgeforge_core.store import (
     compute_sha256,
 )
 from edgeforge_core.tflite_flatbuffer import inspect_tflite_flatbuffer
+from edgeforge_core.verdict import evaluate_targets
 
 PLANNER_VERSION = "1.0.0"
 
@@ -411,6 +420,53 @@ def _persist_failed_run_stage(stage_dir: Path, err: StructuredError) -> None:
     atomic_write_json(stage_dir / "error.json", err.model_dump(mode="json"))
 
 
+def _validate_target_overrides(
+    *,
+    reserved_sram_pct: float | None,
+    margin_threshold_pct: float | None,
+) -> tuple[float | None, float | None]:
+    if reserved_sram_pct is not None and (
+        isinstance(reserved_sram_pct, bool)
+        or not math.isfinite(reserved_sram_pct)
+        or not (0.0 <= reserved_sram_pct <= 90.0)
+    ):
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="profile",
+                message=(
+                    f"Invalid reserved_sram_pct override {reserved_sram_pct!r}: "
+                    "must be finite and within [0, 90]."
+                ),
+                remediation="Pass --reserved-sram-pct in the inclusive range [0, 90].",
+            )
+        )
+    if margin_threshold_pct is not None and (
+        isinstance(margin_threshold_pct, bool)
+        or not math.isfinite(margin_threshold_pct)
+        or not (0.0 < margin_threshold_pct <= 90.0)
+    ):
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="profile",
+                message=(
+                    f"Invalid margin_threshold_pct override {margin_threshold_pct!r}: "
+                    "must be finite and within (0, 90]."
+                ),
+                remediation="Pass --margin-threshold-pct strictly > 0 and <= 90.",
+            )
+        )
+    return (
+        float(reserved_sram_pct) if reserved_sram_pct is not None else None,
+        float(margin_threshold_pct) if margin_threshold_pct is not None else None,
+    )
+
+
+def _flatten_target_names(targets: list[str] | None) -> list[str]:
+    if not targets:
+        return []
+    return [part.strip() for item in targets for part in item.split(",")]
+
+
 def _profile_via_run_store(
     *,
     store: ArtifactStore,
@@ -426,21 +482,37 @@ def _profile_via_run_store(
     git_info: Any,
     t_start: float,
     output_path: Path | None,
+    target_profiles: list[McuTargetProfile],
+    target_digests: list[ArtifactDigest],
+    ops_catalog: TflmOpsCatalog,
+    ops_catalog_sha256: str,
+    catalog_digest: ArtifactDigest,
+    reserved_sram_pct: float | None,
+    margin_threshold_pct: float | None,
 ) -> tuple[ProfileCliEnvelope, Path]:
     stage_dir = store.stage_dir(model_id, active_run_id, "profile")
     variant_dir = stage_dir / resolved_variant
     tmp_dir = art_root / model_id / active_run_id / ".tmp_profile"
 
+    target_names = [prof.name for prof in target_profiles]
+    all_input_digests = [input_digest, catalog_digest, *target_digests]
+    shared_params: dict[str, Any] = {
+        "variant": resolved_variant,
+        "planner_version": PLANNER_VERSION,
+        "alignment_bytes": ARENA_ALIGNMENT_BYTES,
+        "per_tensor_overhead_bytes": PER_TENSOR_OVERHEAD_BYTES,
+        "targets": target_names,
+        "reserved_sram_pct": reserved_sram_pct,
+        "margin_threshold_pct": margin_threshold_pct,
+        "tflm_ops_list_version": ops_catalog.tflm_version,
+        "ops_catalog_sha256": ops_catalog_sha256,
+    }
+
     stage_input_hash = store.compute_stage_input_hash(
         stage="profile",
         model_id=model_id,
-        input_digests=[input_digest],
-        manifest_subset={
-            "variant": resolved_variant,
-            "planner_version": PLANNER_VERSION,
-            "alignment_bytes": ARENA_ALIGNMENT_BYTES,
-            "per_tensor_overhead_bytes": PER_TENSOR_OVERHEAD_BYTES,
-        },
+        input_digests=all_input_digests,
+        manifest_subset=shared_params,
         tool_versions=core_versions,
         seed=seed,
     )
@@ -457,6 +529,7 @@ def _profile_via_run_store(
             )
             if restored is not None:
                 c_report, prof_digest, sum_digest, c_versions = restored
+                c_versions.setdefault("tflm_ops_list", ops_catalog.tflm_version)
                 stage_outputs = [prof_digest, sum_digest]
                 prior_found = _find_latest_stage_manifest(art_root, model_id, "profile")
                 rerun_cmp = compute_rerun_comparison(
@@ -468,14 +541,11 @@ def _profile_via_run_store(
                     model_id=model_id,
                     run_id=active_run_id,
                     stage="profile",
-                    inputs=[input_digest],
+                    inputs=all_input_digests,
                     outputs=stage_outputs,
                     tool_versions=c_versions,
                     parameters={
-                        "variant": resolved_variant,
-                        "planner_version": PLANNER_VERSION,
-                        "alignment_bytes": ARENA_ALIGNMENT_BYTES,
-                        "per_tensor_overhead_bytes": PER_TENSOR_OVERHEAD_BYTES,
+                        **shared_params,
                         "stage_input_hash": stage_input_hash,
                         "cache_hit": True,
                     },
@@ -520,12 +590,32 @@ def _profile_via_run_store(
         ) from exc
 
     arena = estimate_tensor_arena(inspection)
+    compat = analyze_model_compatibility(
+        inspection,
+        catalog=ops_catalog,
+        catalog_sha256=ops_catalog_sha256,
+        targets=target_profiles or None,
+        variant=resolved_variant,
+    )
+    verdicts = (
+        evaluate_targets(
+            target_profiles,
+            flash_used_bytes=max(1, inspection.file_size_bytes),
+            arena=arena,
+            reserved_sram_pct_override=reserved_sram_pct,
+            margin_threshold_pct_override=margin_threshold_pct,
+        )
+        if target_profiles
+        else []
+    )
     report = build_profile_report(
         inspection,
         arena,
         model_id=model_id,
         run_id=active_run_id,
         variant=resolved_variant,
+        compatibility=compat,
+        target_verdicts=verdicts,
     )
     summary_text = format_profile_summary(report)
 
@@ -557,14 +647,11 @@ def _profile_via_run_store(
         model_id=model_id,
         run_id=active_run_id,
         stage="profile",
-        inputs=[input_digest],
+        inputs=all_input_digests,
         outputs=stage_outputs,
         tool_versions=core_versions,
         parameters={
-            "variant": resolved_variant,
-            "planner_version": PLANNER_VERSION,
-            "alignment_bytes": ARENA_ALIGNMENT_BYTES,
-            "per_tensor_overhead_bytes": PER_TENSOR_OVERHEAD_BYTES,
+            **shared_params,
             "stage_input_hash": stage_input_hash,
             "cache_hit": False,
         },
@@ -603,6 +690,11 @@ def run_profile_stage(
     variant: str | None = None,
     model_path: Path | None = None,
     output_path: Path | None = None,
+    targets: list[str] | None = None,
+    targets_root: Path | None = None,
+    reserved_sram_pct: float | None = None,
+    margin_threshold_pct: float | None = None,
+    ops_catalog_path: Path | None = None,
     seed: int = 42,
     force: bool = False,
     workspace_root: Path | None = None,
@@ -656,6 +748,41 @@ def run_profile_stage(
         core_versions = _build_core_tool_versions(lock)
         git_info = detect_git_provenance(ws_root)
         requested_var: ProfileVariantName | None = variant
+
+        norm_reserved_pct, norm_margin_pct = _validate_target_overrides(
+            reserved_sram_pct=reserved_sram_pct,
+            margin_threshold_pct=margin_threshold_pct,
+        )
+        flat_target_names = _flatten_target_names(targets)
+        resolved_target_pairs = (
+            resolve_mcu_targets(flat_target_names, targets_dir=targets_root, error_stage="profile")
+            if flat_target_names
+            else []
+        )
+        target_profiles = [prof for prof, _ in resolved_target_pairs]
+        target_digests = [
+            ArtifactDigest(
+                name=f"mcu_target_{prof.name}",
+                path_rel=store.relative_path(path),
+                sha256=compute_sha256(path),
+                size_bytes=path.stat().st_size,
+            )
+            for prof, path in resolved_target_pairs
+        ]
+
+        resolved_catalog_path = (
+            ops_catalog_path.resolve()
+            if ops_catalog_path is not None
+            else discover_default_catalog_path()
+        )
+        ops_catalog, ops_catalog_sha256 = load_tflm_ops_catalog(resolved_catalog_path)
+        catalog_digest = ArtifactDigest(
+            name="tflm_ops_catalog",
+            path_rel=store.relative_path(resolved_catalog_path),
+            sha256=ops_catalog_sha256,
+            size_bytes=resolved_catalog_path.stat().st_size,
+        )
+        core_versions["tflm_ops_list"] = ops_catalog.tflm_version
 
         if standalone_mode:
             raw_file = model_path if model_path is not None else Path(target)
@@ -722,15 +849,42 @@ def run_profile_stage(
                     git_info=git_info,
                     t_start=t_start,
                     output_path=None,
+                    target_profiles=target_profiles,
+                    target_digests=target_digests,
+                    ops_catalog=ops_catalog,
+                    ops_catalog_sha256=ops_catalog_sha256,
+                    catalog_digest=catalog_digest,
+                    reserved_sram_pct=norm_reserved_pct,
+                    margin_threshold_pct=norm_margin_pct,
                 )
                 return env
 
+            compat = analyze_model_compatibility(
+                inspection,
+                catalog=ops_catalog,
+                catalog_sha256=ops_catalog_sha256,
+                targets=target_profiles or None,
+                variant=resolved_variant,
+            )
+            verdicts = (
+                evaluate_targets(
+                    target_profiles,
+                    flash_used_bytes=max(1, inspection.file_size_bytes),
+                    arena=arena,
+                    reserved_sram_pct_override=norm_reserved_pct,
+                    margin_threshold_pct_override=norm_margin_pct,
+                )
+                if target_profiles
+                else []
+            )
             report = build_profile_report(
                 inspection,
                 arena,
                 model_id=safe_model_id,
                 run_id=active_run_id,
                 variant=resolved_variant,
+                compatibility=compat,
+                target_verdicts=verdicts,
             )
             dest_json = (
                 output_path.resolve()
@@ -792,6 +946,13 @@ def run_profile_stage(
             git_info=git_info,
             t_start=t_start,
             output_path=output_path,
+            target_profiles=target_profiles,
+            target_digests=target_digests,
+            ops_catalog=ops_catalog,
+            ops_catalog_sha256=ops_catalog_sha256,
+            catalog_digest=catalog_digest,
+            reserved_sram_pct=norm_reserved_pct,
+            margin_threshold_pct=norm_margin_pct,
         )
         return env
 

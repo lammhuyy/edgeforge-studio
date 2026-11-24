@@ -13,6 +13,7 @@ from referencing import Registry
 from edgeforge_core.cli import invoke_cli
 from edgeforge_core.errors import EdgeForgeConvertError
 from edgeforge_core.facade import doctor, get_evaluation, get_profile, list_models, run_stage
+from edgeforge_core.ops_compat import load_tflm_ops_catalog
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 from tests.conftest import (
@@ -491,11 +492,13 @@ def test_facade_and_cli_profile_match_core_facade_schema(
     )
     assert quant.ok is True, quant.error
 
+    expected_catalog, _ = load_tflm_ops_catalog()
     facade_payload = run_stage(
         ws.model_id,
         "profile",
         run_id=run_id,
         variant="int8_full",
+        targets=["cortex_m7_512k", "at32f435zmt7"],
         workspace_root=ws.workspace_root,
         zoo_root=ws.zoo_dir,
         artifacts_root=ws.artifacts_dir,
@@ -508,6 +511,13 @@ def test_facade_and_cli_profile_match_core_facade_schema(
     assert facade_payload["ok"] is True
     assert facade_payload["error"] is None
     assert facade_payload["data"]["manifest"]["stage"] == "profile"
+    assert (
+        facade_payload["data"]["profile"]["tflm_ops_list_version"] == expected_catalog.tflm_version
+    )
+    assert [tv["target_name"] for tv in facade_payload["data"]["profile"]["target_verdicts"]] == [
+        "cortex_m7_512k",
+        "at32f435zmt7",
+    ]
 
     fetched = get_profile(ws.model_id, run_id, "int8_full", artifacts_root=ws.artifacts_dir)
     validate_against_contract_schema(
@@ -516,6 +526,8 @@ def test_facade_and_cli_profile_match_core_facade_schema(
         contracts_registry,
     )
     assert fetched["run_id"] == run_id
+    assert fetched["tflm_ops_list_version"] == expected_catalog.tflm_version
+    assert len(fetched["target_verdicts"]) == 2
 
     with pytest.raises(EdgeForgeConvertError) as exc_info:
         get_profile(ws.model_id, "run_missing_999", "int8_full", artifacts_root=ws.artifacts_dir)
@@ -526,14 +538,22 @@ def test_facade_and_cli_profile_match_core_facade_schema(
     )
     assert exc_info.value.structured_error.stage == "profile"
 
-    # Standalone file profiling via CLI --json
+    # Standalone file profiling via CLI --target --json
     standalone_tflite = write_tflite_fixture(
         tmp_path / "standalone_cnn.tflite",
         build_cnn_with_options_and_optional_bias_bytes(),
     )
     out_json = tmp_path / "standalone.profile.json"
     code, stdout, stderr = invoke_cli(
-        ["profile", str(standalone_tflite), "--output", str(out_json), "--json"]
+        [
+            "profile",
+            str(standalone_tflite),
+            "--target",
+            "cortex_m7_512k",
+            "--output",
+            str(out_json),
+            "--json",
+        ]
     )
     assert code == 0, stderr
     assert stderr == ""
@@ -545,6 +565,10 @@ def test_facade_and_cli_profile_match_core_facade_schema(
     )
     assert cli_payload["ok"] is True
     assert cli_payload["error"] is None
+    assert cli_payload["data"]["profile"]["tflm_ops_list_version"] == expected_catalog.tflm_version
+    assert [tv["target_name"] for tv in cli_payload["data"]["profile"]["target_verdicts"]] == [
+        "cortex_m7_512k"
+    ]
 
     # Malformed .tflite binary emits contract-valid structured error with 0 partial output
     bad_path = tmp_path / "broken.tflite"

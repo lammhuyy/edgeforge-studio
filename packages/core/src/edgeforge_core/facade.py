@@ -36,6 +36,10 @@ def run_stage(
     run_id: str | None = None,
     modes: list[str] | None = None,
     targets: list[str] | None = None,
+    targets_root: Path | None = None,
+    reserved_sram_pct: float | None = None,
+    margin_threshold_pct: float | None = None,
+    ops_catalog_path: Path | None = None,
     seed: int = 42,
     force: bool = False,
     calibration_count: int | None = None,
@@ -48,7 +52,6 @@ def run_stage(
     toolchain_lock_path: Path | None = None,
 ) -> dict[str, Any]:
     """Run a single edgeforge_core pipeline stage and return a contract-compliant envelope."""
-    _ = targets
     if stage == "convert":
         envelope = run_convert_stage(
             model_id,
@@ -96,6 +99,11 @@ def run_stage(
             run_id=run_id,
             variant=variant,
             model_path=model_path,
+            targets=targets,
+            targets_root=targets_root,
+            reserved_sram_pct=reserved_sram_pct,
+            margin_threshold_pct=margin_threshold_pct,
+            ops_catalog_path=ops_catalog_path,
             seed=seed,
             force=force,
             workspace_root=workspace_root,

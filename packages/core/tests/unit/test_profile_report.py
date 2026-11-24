@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from edgeforge_core.arena_estimator import estimate_tensor_arena
-from edgeforge_core.profile_report import build_profile_report, format_profile_summary
+from edgeforge_core.profile_report import (
+    CUSTOM_OP_DISCLAIMER_NOTE,
+    MULTI_SUBGRAPH_DISCLAIMER_NOTE,
+    build_profile_report,
+    format_profile_summary,
+)
 from edgeforge_core.tflite_flatbuffer import inspect_tflite_bytes
 from tests.conftest import REPO_ROOT
 from tests.fixtures.tflite_graphs import (
     build_cnn_with_options_and_optional_bias_bytes,
+    build_custom_and_extended_ops_bytes,
+    build_multi_subgraph_model_bytes,
     build_scalar_and_dynamic_shape_model_bytes,
     build_variable_tensor_model_bytes,
     build_zero_op_passthrough_bytes,
@@ -28,6 +35,7 @@ def test_profile_report_estimate_labels_honesty_and_segregation() -> None:
     assert report.schema_version == "1.4.0"
     assert report.variant == "int8_full"
     assert report.analysis_mode == "static_analysis_only"
+    assert CUSTOM_OP_DISCLAIMER_NOTE not in report.estimate_disclaimer
     assert report.tflm_ops_list_version == "not_evaluated"
     assert report.target_verdicts == []
     assert report.flash_estimate.label == "estimate"
@@ -152,3 +160,39 @@ def test_docs_arena_estimator_documents_all_required_assumptions() -> None:
         "560",
     ):
         assert required_topic in low, f"docs/ARENA_ESTIMATOR.md missing topic {required_topic!r}"
+
+
+def test_profile_report_custom_op_and_multi_subgraph_disclosures() -> None:
+    """CUSTOM operators and multi-subgraph models emit explicit honesty caveats."""
+    custom_insp = inspect_tflite_bytes(build_custom_and_extended_ops_bytes())
+    custom_arena = estimate_tensor_arena(custom_insp)
+    custom_report = build_profile_report(
+        custom_insp,
+        custom_arena,
+        model_id="custom_ext",
+        run_id="run_unit_005",
+    )
+    custom_ops = [op for op in custom_report.operators if op.builtin_code == "CUSTOM"]
+    assert [(op.custom_op_name, op.macs, op.flops) for op in custom_ops] == [
+        ("EdgeForgeCustomNorm", 0, 0),
+        ("", 0, 0),
+    ]
+    assert CUSTOM_OP_DISCLAIMER_NOTE in custom_report.estimate_disclaimer
+    assert "unestimated" in format_profile_summary(custom_report).lower()
+
+    multi_insp = inspect_tflite_bytes(build_multi_subgraph_model_bytes())
+    multi_arena = estimate_tensor_arena(multi_insp)
+    multi_report = build_profile_report(
+        multi_insp,
+        multi_arena,
+        model_id="multi_sg",
+        run_id="run_unit_006",
+    )
+    assert len(multi_report.tensors) == 3
+    assert len(multi_report.operators) == 1
+    assert multi_report.parameter_count == 24
+    assert multi_report.total_buffer_bytes == 24
+    assert multi_report.arena_estimates.lower_bound.bytes == 32
+    assert multi_report.arena_estimates.planned_estimate.bytes == 80
+    assert MULTI_SUBGRAPH_DISCLAIMER_NOTE in multi_report.estimate_disclaimer
+    assert "multiple subgraphs" in format_profile_summary(multi_report).lower()

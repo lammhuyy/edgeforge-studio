@@ -109,8 +109,6 @@ def test_profile_converted_fp32_and_quantized_int8_models_without_tensorflow(
         workspace_root=ws.workspace_root,
         zoo_root=ws.zoo_dir,
         artifacts_root=ws.artifacts_dir,
-        torch_python=sys.executable,
-        tf_python=sys.executable,
     )
     assert conv.ok is True, conv.error
 
@@ -122,7 +120,6 @@ def test_profile_converted_fp32_and_quantized_int8_models_without_tensorflow(
         workspace_root=ws.workspace_root,
         zoo_root=ws.zoo_dir,
         artifacts_root=ws.artifacts_dir,
-        tf_python=sys.executable,
     )
     assert quant.ok is True, quant.error
     assert quant.data is not None

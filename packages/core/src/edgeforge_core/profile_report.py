@@ -36,6 +36,11 @@ MULTI_SUBGRAPH_DISCLAIMER_NOTE = (
     "the primary subgraph (index 0)."
 )
 
+CUSTOM_OP_DISCLAIMER_NOTE = (
+    "Model contains CUSTOM operators whose compute (MACs/FLOPs) is unestimated and "
+    "reported deterministically as 0."
+)
+
 PERSISTENT_AND_SCRATCH_NOTE = (
     "Persistent/variable buffers are reported separately from transient activation packing. "
     "Runtime kernel scratch buffers (for example, from CMSIS-NN) and TFLite Micro interpreter "
@@ -127,6 +132,8 @@ def build_profile_report(
         disclaimer_parts.append(DYNAMIC_SHAPE_DISCLAIMER_NOTE)
     if inspection.subgraph_count > 1:
         disclaimer_parts.append(MULTI_SUBGRAPH_DISCLAIMER_NOTE)
+    if any(step.builtin_code == "CUSTOM" for step in arena.operator_steps):
+        disclaimer_parts.append(CUSTOM_OP_DISCLAIMER_NOTE)
     disclaimer = " ".join(disclaimer_parts)
 
     operator_entries = [

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -90,8 +89,6 @@ def test_pipeline_run_profile_cache_hit_force_and_rerun_comparison(
         workspace_root=ws.workspace_root,
         zoo_root=ws.zoo_dir,
         artifacts_root=ws.artifacts_dir,
-        torch_python=sys.executable,
-        tf_python=sys.executable,
     )
     assert conv.ok is True, conv.error
 
@@ -103,7 +100,6 @@ def test_pipeline_run_profile_cache_hit_force_and_rerun_comparison(
         workspace_root=ws.workspace_root,
         zoo_root=ws.zoo_dir,
         artifacts_root=ws.artifacts_dir,
-        tf_python=sys.executable,
     )
     assert quant.ok is True, quant.error
 

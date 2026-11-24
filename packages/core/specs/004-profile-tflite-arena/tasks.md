@@ -221,3 +221,12 @@ Task: "T019 [P] [US3] Author estimator assumptions doc in ../../docs/ARENA_ESTIM
 - All `[P]` tasks operate on disjoint files with zero unfulfilled dependencies.
 - Every constrained entity field in [data-model.md](data-model.md) is explicitly cited by `Entity.field` in its implementing task (`T005`, `T006`, `T009`, `T012`).
 - Existing quantization callers (`stages/quantize.py`, `tests/unit/test_tflite_flatbuffer.py`) must remain 100% passing after refactoring `tflite_flatbuffer.py` onto `flatbuffers` + `_tflite_schema`.
+
+---
+
+## Phase 8: Convergence
+
+- [X] T026 Emit an explicit unestimated-compute note in `ProfileReport.estimate_disclaimer` (and `format_profile_summary`) whenever any operator has `builtin_code == "CUSTOM"` in `packages/core/src/edgeforge_core/profile_report.py`, and add a unit test in `packages/core/tests/unit/test_profile_report.py` covering `build_custom_and_extended_ops_bytes()` per spec: Edge Cases (CUSTOM operators) (partial)
+- [X] T027 Export the vendored TFLite schema version identifier in `packages/core/src/edgeforge_core/_tflite_schema/__init__.py`, record `"tflite_schema"` in `tool_versions` inside `packages/core/src/edgeforge_core/stages/profile.py` so `profile/manifest.json` captures `flatbuffers` + schema + `core` versions, and assert its presence in `packages/core/tests/contract/test_run_record_contract.py` per plan: Constitution IV (partial)
+- [X] T028 Remove the obsolete Phase 3 `pytest.skip(...)` guards for `edgeforge_core.arena_estimator` and `edgeforge_core.stages.profile` in `packages/core/tests/unit/test_profile_no_tensorflow.py` so missing modules fail CI instead of silently skipping per FR-001 (partial)
+- [X] T029 Add a 2-subgraph `.tflite` test fixture and unit tests in `packages/core/tests/unit/test_tflite_flatbuffer.py` and `packages/core/tests/unit/test_profile_report.py` verifying primary subgraph (`0`) profiling, model-wide buffer/parameter totals, and `MULTI_SUBGRAPH_DISCLAIMER_NOTE` disclosure per spec: Edge Cases (Multi-subgraph models) (partial)

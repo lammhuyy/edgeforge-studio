@@ -23,6 +23,7 @@ from tests.fixtures.tflite_graphs import (
     build_custom_and_extended_ops_bytes,
     build_greedy_fragmentation_bytes,
     build_linear_chain_unaligned_bytes,
+    build_multi_subgraph_model_bytes,
     build_residual_branch_bytes,
     build_scalar_and_dynamic_shape_model_bytes,
     build_variable_tensor_model_bytes,
@@ -627,3 +628,18 @@ def test_truncated_and_corrupted_flatbuffers_raise_value_error() -> None:
     struct.pack_into("<I", corrupted, sg_vec_pos, 999_999)
     with pytest.raises(ValueError):
         inspect_tflite_bytes(bytes(corrupted))
+
+
+def test_multi_subgraph_model_parses_primary_and_tracks_model_totals() -> None:
+    """Multi-subgraph models profile subgraph 0 while counting model-wide buffers/params."""
+    insp = inspect_tflite_bytes(build_multi_subgraph_model_bytes())
+
+    assert insp.subgraph_count == 2
+    assert len(insp.primary_subgraph_tensors) == 3
+    assert len(insp.primary_subgraph_operators) == 1
+    assert len(insp.tensors) == 6
+    assert len(insp.operators) == 2
+    assert insp.total_buffer_bytes == 24
+    assert insp.parameter_count == 24
+    assert insp.subgraph_input_indices == [0]
+    assert insp.subgraph_output_indices == [2]

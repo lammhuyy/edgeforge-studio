@@ -14,6 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from edgeforge_core import __version__ as CORE_VERSION
+from edgeforge_core._tflite_schema import TFLITE_SCHEMA_VERSION_NOTE
 from edgeforge_core.arena_estimator import (
     ARENA_ALIGNMENT_BYTES,
     PER_TENSOR_OVERHEAD_BYTES,
@@ -322,6 +323,7 @@ def _build_core_tool_versions(lock: ToolchainLock) -> dict[str, str]:
         "edgeforge_core": CORE_VERSION,
         "python": platform.python_version(),
         "planner": PLANNER_VERSION,
+        "tflite_schema": TFLITE_SCHEMA_VERSION_NOTE,
     }
     core_env = lock.environments.get("core")
     if core_env is not None:

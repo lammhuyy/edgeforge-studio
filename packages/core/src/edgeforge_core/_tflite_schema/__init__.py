@@ -196,12 +196,15 @@ from edgeforge_core._tflite_schema.TransposeConvOptions import (
     TransposeConvOptionsStart,
 )
 
+TFLITE_SCHEMA_VERSION_NOTE = "3 (tf-v2.18.0)"
+
 __all__ = [
     "BUILTIN_OPERATOR_CC_TO_NAME",
     "BUILTIN_OPERATOR_NAME_TO_CC",
     "TENSOR_TYPE_CC_TO_NAME",
     "TENSOR_TYPE_NAME_TO_CC",
     "TFLITE_FILE_IDENTIFIER",
+    "TFLITE_SCHEMA_VERSION_NOTE",
     "ActivationFunctionType",
     "BatchMatMulOptions",
     "BatchMatMulOptionsAddAdjX",

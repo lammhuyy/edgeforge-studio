@@ -259,8 +259,6 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
         workspace_root=ws.workspace_root,
         zoo_root=ws.zoo_dir,
         artifacts_root=ws.artifacts_dir,
-        torch_python=sys.executable,
-        tf_python=sys.executable,
     )
     assert conv.ok is True, conv.error
 
@@ -272,7 +270,6 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
         workspace_root=ws.workspace_root,
         zoo_root=ws.zoo_dir,
         artifacts_root=ws.artifacts_dir,
-        tf_python=sys.executable,
     )
     assert quant.ok is True, quant.error
 
@@ -326,5 +323,8 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
     assert manifest_payload["schema_version"] == "1.4.0"
     assert manifest_payload["stage"] == "profile"
     assert "python" in manifest_payload["tool_versions"]
+    assert "tflite_schema" in manifest_payload["tool_versions"]
+    assert "core.flatbuffers" in manifest_payload["tool_versions"]
+    assert "edgeforge_core" in manifest_payload["tool_versions"]
     out_names = {out["name"] for out in manifest_payload["outputs"]}
     assert {"profile_json", "profile_summary"}.issubset(out_names)

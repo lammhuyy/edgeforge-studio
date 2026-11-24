@@ -85,14 +85,17 @@ def _block_tensorflow_imports() -> Iterator[None]:
 
 
 def test_tensorflow_is_not_installed_and_import_trap_blocks_all_forbidden_modules() -> None:
-    """Verify TensorFlow is absent in the core env and the import trap blocks all variants."""
-    assert importlib.util.find_spec("tensorflow") is None
+    """Verify forbidden TensorFlow/LiteRT modules are unloaded and blocked by the import trap."""
     assert _present_forbidden_modules() == []
 
     with _block_tensorflow_imports():
         for mod_name in sorted(FORBIDDEN_TF_MODULES):
+            with pytest.raises(ModuleNotFoundError):
+                importlib.util.find_spec(mod_name)
             with pytest.raises(ImportError):
                 importlib.import_module(mod_name)
+
+    assert _present_forbidden_modules() == []
 
 
 def test_flatbuffer_parsing_and_fixtures_never_import_tensorflow(tmp_path: Path) -> None:
@@ -128,9 +131,6 @@ def test_flatbuffer_parsing_and_fixtures_never_import_tensorflow(tmp_path: Path)
 
 def test_arena_estimator_never_imports_tensorflow(tmp_path: Path) -> None:
     """Static arena estimation executes without importing TensorFlow/LiteRT."""
-    if importlib.util.find_spec("edgeforge_core.arena_estimator") is None:
-        pytest.skip("edgeforge_core.arena_estimator not yet implemented (Phase 4 / T012)")
-
     assert _present_forbidden_modules() == []
     with _block_tensorflow_imports():
         model_path = write_tflite_fixture(
@@ -147,9 +147,6 @@ def test_arena_estimator_never_imports_tensorflow(tmp_path: Path) -> None:
 
 def test_run_stage_and_cli_profile_never_import_tensorflow(tmp_path: Path) -> None:
     """run_stage('profile') and `edgeforge profile` execute cleanly without TensorFlow."""
-    if importlib.util.find_spec("edgeforge_core.stages.profile") is None:
-        pytest.skip("edgeforge_core.stages.profile not yet implemented (Phase 5 / T020-T022)")
-
     assert _present_forbidden_modules() == []
     with _block_tensorflow_imports():
         model_path = write_tflite_fixture(

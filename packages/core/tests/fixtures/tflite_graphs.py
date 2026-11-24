@@ -2,8 +2,67 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
+import flatbuffers
+
+from edgeforge_core._tflite_schema import (
+    BufferAddData,
+    BufferEnd,
+    BufferStart,
+    BuiltinOperator,
+    FinishModelBuffer,
+    ModelAddBuffers,
+    ModelAddDescription,
+    ModelAddOperatorCodes,
+    ModelAddSubgraphs,
+    ModelAddVersion,
+    ModelEnd,
+    ModelStart,
+    ModelStartBuffersVector,
+    ModelStartOperatorCodesVector,
+    ModelStartSubgraphsVector,
+    OperatorAddInputs,
+    OperatorAddOpcodeIndex,
+    OperatorAddOutputs,
+    OperatorCodeAddBuiltinCode,
+    OperatorCodeAddDeprecatedBuiltinCode,
+    OperatorCodeAddVersion,
+    OperatorCodeEnd,
+    OperatorCodeStart,
+    OperatorEnd,
+    OperatorStart,
+    OperatorStartInputsVector,
+    OperatorStartOutputsVector,
+    QuantizationParametersAddQuantizedDimension,
+    QuantizationParametersAddScale,
+    QuantizationParametersAddZeroPoint,
+    QuantizationParametersEnd,
+    QuantizationParametersStart,
+    QuantizationParametersStartScaleVector,
+    QuantizationParametersStartZeroPointVector,
+    SubGraphAddInputs,
+    SubGraphAddName,
+    SubGraphAddOperators,
+    SubGraphAddOutputs,
+    SubGraphAddTensors,
+    SubGraphEnd,
+    SubGraphStart,
+    SubGraphStartInputsVector,
+    SubGraphStartOperatorsVector,
+    SubGraphStartOutputsVector,
+    SubGraphStartTensorsVector,
+    TensorAddBuffer,
+    TensorAddName,
+    TensorAddQuantization,
+    TensorAddShape,
+    TensorAddType,
+    TensorEnd,
+    TensorStart,
+    TensorStartShapeVector,
+    TensorType,
+)
 from edgeforge_core.tflite_flatbuffer import (
     FlatBufferOperatorSpec,
     FlatBufferTensorSpec,
@@ -402,3 +461,135 @@ def build_zero_op_passthrough_bytes() -> bytes:
         subgraph_outputs=[0],
         description="zero_op_passthrough",
     )
+
+
+def _pack_i32_vector(
+    start_fn: Callable[[flatbuffers.Builder, int], int],
+    builder: flatbuffers.Builder,
+    values: list[int],
+) -> int:
+    start_fn(builder, len(values))
+    for val in reversed(values):
+        builder.PrependInt32(int(val))
+    return int(builder.EndVector())
+
+
+def _pack_uoffset_vector(
+    start_fn: Callable[[flatbuffers.Builder, int], int],
+    builder: flatbuffers.Builder,
+    offsets: list[int],
+) -> int:
+    start_fn(builder, len(offsets))
+    for off in reversed(offsets):
+        builder.PrependUOffsetTRelative(off)
+    return int(builder.EndVector())
+
+
+def _build_add_subgraph(
+    builder: flatbuffers.Builder,
+    *,
+    subgraph_name: str,
+    prefix: str,
+    width: int,
+    const_buf_idx: int,
+) -> int:
+    tensor_specs = [
+        (f"{prefix}_in", [1, width], 0),
+        (f"{prefix}_const", [width], const_buf_idx),
+        (f"{prefix}_out", [1, width], 0),
+    ]
+    t_offsets: list[int] = []
+    for name, shape, buf_idx in tensor_specs:
+        name_off = int(builder.CreateString(name))
+        shape_off = _pack_i32_vector(TensorStartShapeVector, builder, shape)
+        QuantizationParametersStartScaleVector(builder, 1)
+        builder.PrependFloat32(0.05)
+        sc_off = int(builder.EndVector())
+        QuantizationParametersStartZeroPointVector(builder, 1)
+        builder.PrependInt64(0)
+        zp_off = int(builder.EndVector())
+        QuantizationParametersStart(builder)
+        QuantizationParametersAddScale(builder, sc_off)
+        QuantizationParametersAddZeroPoint(builder, zp_off)
+        QuantizationParametersAddQuantizedDimension(builder, 0)
+        q_off = QuantizationParametersEnd(builder)
+
+        TensorStart(builder)
+        TensorAddShape(builder, shape_off)
+        TensorAddType(builder, TensorType.INT8)
+        TensorAddBuffer(builder, buf_idx)
+        TensorAddName(builder, name_off)
+        TensorAddQuantization(builder, q_off)
+        t_offsets.append(TensorEnd(builder))
+    tensors_vec = _pack_uoffset_vector(SubGraphStartTensorsVector, builder, t_offsets)
+    in_vec = _pack_i32_vector(SubGraphStartInputsVector, builder, [0])
+    out_vec = _pack_i32_vector(SubGraphStartOutputsVector, builder, [2])
+
+    op_in = _pack_i32_vector(OperatorStartInputsVector, builder, [0, 1])
+    op_out = _pack_i32_vector(OperatorStartOutputsVector, builder, [2])
+    OperatorStart(builder)
+    OperatorAddOpcodeIndex(builder, 0)
+    OperatorAddInputs(builder, op_in)
+    OperatorAddOutputs(builder, op_out)
+    op_off = OperatorEnd(builder)
+    ops_vec = _pack_uoffset_vector(SubGraphStartOperatorsVector, builder, [op_off])
+
+    sg_name_off = int(builder.CreateString(subgraph_name))
+    SubGraphStart(builder)
+    SubGraphAddTensors(builder, tensors_vec)
+    SubGraphAddInputs(builder, in_vec)
+    SubGraphAddOutputs(builder, out_vec)
+    SubGraphAddOperators(builder, ops_vec)
+    SubGraphAddName(builder, sg_name_off)
+    return int(SubGraphEnd(builder))
+
+
+def build_multi_subgraph_model_bytes() -> bytes:
+    """Build a valid 2-subgraph TFLite FlatBuffer fixture testing primary-subgraph boundaries."""
+    builder = flatbuffers.Builder(1024)
+
+    OperatorCodeStart(builder)
+    OperatorCodeAddDeprecatedBuiltinCode(builder, BuiltinOperator.ADD)
+    OperatorCodeAddVersion(builder, 1)
+    OperatorCodeAddBuiltinCode(builder, BuiltinOperator.ADD)
+    oc_off = OperatorCodeEnd(builder)
+    oc_vec = _pack_uoffset_vector(ModelStartOperatorCodesVector, builder, [oc_off])
+
+    buf_offsets: list[int] = []
+    for raw in (b"", bytes([1] * 16), bytes([2] * 8)):
+        data_off = int(builder.CreateByteVector(raw)) if raw else 0
+        BufferStart(builder)
+        if data_off:
+            BufferAddData(builder, data_off)
+        buf_offsets.append(BufferEnd(builder))
+    buf_vec = _pack_uoffset_vector(ModelStartBuffersVector, builder, buf_offsets)
+
+    sg0_off = _build_add_subgraph(
+        builder,
+        subgraph_name="main",
+        prefix="main",
+        width=16,
+        const_buf_idx=1,
+    )
+    sg1_off = _build_add_subgraph(
+        builder,
+        subgraph_name="aux_branch",
+        prefix="aux",
+        width=8,
+        const_buf_idx=2,
+    )
+    ModelStartSubgraphsVector(builder, 2)
+    builder.PrependUOffsetTRelative(sg1_off)
+    builder.PrependUOffsetTRelative(sg0_off)
+    sgs_vec = int(builder.EndVector())
+
+    desc_off = int(builder.CreateString("multi_subgraph_fixture"))
+    ModelStart(builder)
+    ModelAddVersion(builder, 3)
+    ModelAddOperatorCodes(builder, oc_vec)
+    ModelAddSubgraphs(builder, sgs_vec)
+    ModelAddDescription(builder, desc_off)
+    ModelAddBuffers(builder, buf_vec)
+    root_off = ModelEnd(builder)
+    FinishModelBuffer(builder, root_off)
+    return bytes(builder.Output())

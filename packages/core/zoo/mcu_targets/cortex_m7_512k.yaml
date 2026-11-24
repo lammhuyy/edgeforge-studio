@@ -1,0 +1,13 @@
+# Generic Cortex-M7 512 KB SRAM class reference profile (static-analysis-only estimates).
+# No physical MCU board, vendor affiliation, endorsement, or feature parity is claimed.
+schema_version: "1.3.0"
+name: cortex_m7_512k
+display_name: "Cortex-M7 512 KB SRAM Class (Reference)"
+description: "Generic 512 KB SRAM / 2048 KB Flash ARM Cortex-M7 reference profile for static-analysis-only estimates; not affiliated with or endorsed by any MCU vendor."
+core: M7
+total_flash_bytes: 2097152
+total_sram_bytes: 524288
+reserved_sram_pct: 20.0
+margin_threshold_pct: 15.0
+cmsis_nn_available: true
+dsp_available: true

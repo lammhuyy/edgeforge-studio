@@ -1,0 +1,17 @@
+# Artery AT32F435ZMT7 static MCU target profile (static-analysis-only estimates).
+# Part: AT32F435ZMT7 (ARM Cortex-M4, 4032 KB Flash = 4,128,768 B, 384 KB SRAM = 393,216 B)
+# Source datasheet: https://www.arterychip.com/download/DS/DS_AT32F435_437_V2.12_EN.pdf
+# Disclaimer: no physical MCU board, vendor affiliation, endorsement, or feature parity claimed.
+schema_version: "1.3.0"
+name: at32f435zmt7
+display_name: "Artery AT32F435ZMT7 (Cortex-M4, 4032 KB Flash, 384 KB SRAM)"
+description: "Static-analysis-only MCU target profile derived from the Artery AT32F435/437 vendor datasheet; no physical MCU board, vendor affiliation, endorsement, or feature parity claimed."
+part_number: "AT32F435ZMT7"
+datasheet_url: "https://www.arterychip.com/download/DS/DS_AT32F435_437_V2.12_EN.pdf"
+core: M4
+total_flash_bytes: 4128768
+total_sram_bytes: 393216
+reserved_sram_pct: 20.0
+margin_threshold_pct: 15.0
+cmsis_nn_available: true
+dsp_available: true

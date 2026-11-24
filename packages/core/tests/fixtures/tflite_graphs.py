@@ -593,3 +593,69 @@ def build_multi_subgraph_model_bytes() -> bytes:
     root_off = ModelEnd(builder)
     FinishModelBuffer(builder, root_off)
     return bytes(builder.Output())
+
+
+def build_sized_target_model_bytes(
+    activation_bytes: int,
+    weight_bytes: int = 0,
+    *,
+    persistent_bytes: int = 0,
+) -> bytes:
+    """Build a sized INT8 TFLite fixture for Flash/SRAM boundary and target divergence tests."""
+    if activation_bytes < 1:
+        raise ValueError("activation_bytes must be >= 1")
+    if weight_bytes < 0:
+        raise ValueError("weight_bytes must be >= 0")
+    if persistent_bytes < 0:
+        raise ValueError("persistent_bytes must be >= 0")
+
+    tensors: list[FlatBufferTensorSpec] = [
+        FlatBufferTensorSpec(
+            name="t_in",
+            shape=[1, activation_bytes],
+            dtype="INT8",
+            scales=[0.05],
+            zero_points=[0],
+        ),
+        FlatBufferTensorSpec(
+            name="t_out",
+            shape=[1, activation_bytes],
+            dtype="INT8",
+            scales=[0.05],
+            zero_points=[0],
+        ),
+    ]
+    if weight_bytes > 0:
+        tensors.append(
+            FlatBufferTensorSpec(
+                name="t_const",
+                shape=[weight_bytes],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+                buffer_bytes=bytes([1]) * weight_bytes,
+            )
+        )
+        operators = [FlatBufferOperatorSpec(opcode_name="ADD", inputs=[0, 2], outputs=[1])]
+    else:
+        operators = [FlatBufferOperatorSpec(opcode_name="RELU", inputs=[0], outputs=[1])]
+
+    if persistent_bytes > 0:
+        tensors.append(
+            FlatBufferTensorSpec(
+                name="t_var",
+                shape=[persistent_bytes],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+                is_variable=True,
+            )
+        )
+
+    return build_minimal_tflite_flatbuffer(
+        tensors=tensors,
+        operators=operators,
+        subgraph_inputs=[0],
+        subgraph_outputs=[1],
+        description="sized_target_fixture",
+    )

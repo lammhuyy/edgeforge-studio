@@ -23,6 +23,7 @@ from edgeforge_core.tflite_flatbuffer import (
     verify_quantized_tflite,
 )
 from tests.fixtures.tflite_graphs import (
+    build_cmsis_nn_optimized_int8_bytes,
     build_cnn_with_options_and_optional_bias_bytes,
     build_concat_branch_unaligned_bytes,
     build_custom_and_extended_ops_bytes,
@@ -170,5 +171,81 @@ def test_run_stage_and_cli_profile_never_import_tensorflow(tmp_path: Path) -> No
         assert exit_code == 0, stderr_text
         cli_payload = json.loads(stdout_text)
         assert cli_payload["ok"] is True
+
+    assert _present_forbidden_modules() == []
+
+
+def test_target_verdicts_and_ops_compat_never_import_tensorflow(tmp_path: Path) -> None:
+    """MCU target resolution, verdicts, and operator compatibility run without TensorFlow."""
+    assert _present_forbidden_modules() == []
+
+    with _block_tensorflow_imports():
+        mcu_mod: Any = importlib.import_module("edgeforge_core.mcu_targets")
+        verdict_mod: Any = importlib.import_module("edgeforge_core.verdict")
+        compat_mod: Any = importlib.import_module("edgeforge_core.ops_compat")
+        estimator_mod: Any = importlib.import_module("edgeforge_core.arena_estimator")
+        facade_mod: Any = importlib.import_module("edgeforge_core.facade")
+
+        target_m7, _ = mcu_mod.load_mcu_target_by_name("cortex_m7_512k")
+        target_at32, _ = mcu_mod.load_mcu_target_by_name("at32f435zmt7")
+        catalog, catalog_sha256 = compat_mod.load_tflm_ops_catalog()
+
+        model_path = write_tflite_fixture(
+            tmp_path / "opt_cnn.tflite",
+            build_cmsis_nn_optimized_int8_bytes(),
+        )
+        inspection = inspect_tflite_flatbuffer(model_path)
+        compat = compat_mod.analyze_model_compatibility(
+            inspection,
+            catalog=catalog,
+            catalog_sha256=catalog_sha256,
+            targets=[target_m7, target_at32],
+            variant="int8_full",
+        )
+        assert compat.counts_by_classification["OPTIMIZED"] == 4
+
+        arena = estimator_mod.estimate_tensor_arena(inspection)
+        verdicts = verdict_mod.evaluate_targets(
+            [target_m7, target_at32],
+            flash_used_bytes=inspection.file_size_bytes,
+            arena=arena,
+        )
+        assert [v.verdict for v in verdicts] == ["FITS", "FITS"]
+
+        facade_env = facade_mod.run_stage(
+            "opt_cnn",
+            "profile",
+            model_path=model_path,
+            targets=["cortex_m4_64k", "at32f435zmt7", "cortex_m7_512k"],
+            artifacts_root=tmp_path / "artifacts",
+            workspace_root=tmp_path,
+        )
+        assert facade_env["ok"] is True
+        f_prof = facade_env["data"]["profile"]
+        assert f_prof["tflm_ops_list_version"] == catalog.tflm_version
+        assert len(f_prof["target_verdicts"]) == 3
+        assert all(op["classification"] == "OPTIMIZED" for op in f_prof["operators"])
+
+        out_json = tmp_path / "opt_cnn.profile.json"
+        exit_code, stdout_text, stderr_text = invoke_cli(
+            [
+                "profile",
+                str(model_path),
+                "--target",
+                "cortex_m7_512k",
+                "--target",
+                "at32f435zmt7",
+                "--json",
+                "--output",
+                str(out_json),
+            ]
+        )
+        assert exit_code == 0, stderr_text
+        cli_payload = json.loads(stdout_text)
+        assert cli_payload["ok"] is True
+        c_prof = cli_payload["data"]["profile"]
+        assert c_prof["tflm_ops_list_version"] == catalog.tflm_version
+        assert len(c_prof["target_verdicts"]) == 2
+        assert all(op["classification"] == "OPTIMIZED" for op in c_prof["operators"])
 
     assert _present_forbidden_modules() == []

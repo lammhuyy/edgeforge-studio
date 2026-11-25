@@ -124,8 +124,8 @@ description: "Actionable, dependency-ordered tasks for 005-mcu-targets-compat"
 
 **Purpose**: Verify strict static boundaries, zero TensorFlow importability, strict typing, formatting, and full quickstart validation across all stories.
 
-- [ ] T028 [P] Extend `tests/unit/test_import_boundaries.py` (`REQUIRED_TF_FREE_PROFILE_MODULES`, `REQUIRED_STRICT_TYPED_PROFILE_TESTS`, plus AST scan of `scripts/generate_tflm_ops.py`) and `tests/unit/test_profile_no_tensorflow.py` to prove full target + compatibility profiling executes with TensorFlow blocked/unimportable and zero web imports (depends on T009, T010, T015, T017, T027)
-- [ ] T029 Run full validation workflow from `specs/005-mcu-targets-compat/quickstart.md` (`make contracts-check`, `pytest -m "not slow and not gpu and not hardware"`, `mypy --strict src tests scripts/generate_tflm_ops.py`, `ruff check src tests scripts/generate_tflm_ops.py`, `ruff format --check src tests scripts/generate_tflm_ops.py`) and verify zero errors (depends on T025, T026, T027, T028)
+- [X] T028 [P] Extend `tests/unit/test_import_boundaries.py` (`REQUIRED_TF_FREE_PROFILE_MODULES`, `REQUIRED_STRICT_TYPED_PROFILE_TESTS`, plus AST scan of `scripts/generate_tflm_ops.py`) and `tests/unit/test_profile_no_tensorflow.py` to prove full target + compatibility profiling executes with TensorFlow blocked/unimportable and zero web imports (depends on T009, T010, T015, T017, T027)
+- [X] T029 Run full validation workflow from `specs/005-mcu-targets-compat/quickstart.md` (`make contracts-check`, `pytest -m "not slow and not gpu and not hardware"`, `mypy --strict src tests scripts/generate_tflm_ops.py`, `ruff check src tests scripts/generate_tflm_ops.py`, `ruff format --check src tests scripts/generate_tflm_ops.py`) and verify zero errors (depends on T025, T026, T027, T028)
 
 ---
 
@@ -230,3 +230,18 @@ T027     [US3] tests/integration/test_profile_cli.py
 - Commit Phase 2 (`../../contracts/zoo-manifest/`) as its own dedicated Conventional Commit (e.g., `feat(contracts): add optional MCU target metadata in zoo-manifest v1.3.0`) before committing `packages/core` changes (Root Constitution Principle I).
 - Never commit binary `.tflite` files under `tests/` or `zoo/`; all classification and boundary fixtures are generated dynamically in memory via `tests/fixtures/tflite_graphs.py` (Root Constitution Principle VI).
 - Never hand-type TFLM or CMSIS-NN op lists inside `src/edgeforge_core/`; all operator support data MUST originate from `scripts/generate_tflm_ops.py` -> `src/edgeforge_core/data/tflm_ops_<version>.json` (Component Constitution Principle VI).
+
+---
+
+## Phase 7: Convergence
+
+- [X] T030 Fix reference-kernel dtype parsing in `scripts/generate_tflm_ops.py` (exclude shared `kernel_util.*`/`micro_utils.*` from per-op fallback companion extraction, ignore negated `!= kTfLite*` rejection guards, detect `GetTensorData<bool>` and input-agnostic ops like `SHAPE`/`BROADCAST_TO`/`SQUEEZE`/`RESHAPE` without hardcoded op allowlists, and ensure non-empty `reference_source` fallback), regenerate `src/edgeforge_core/data/tflm_ops_<version>.json` from the pinned upstream TFLM source tree, and add regression fixtures/tests in `tests/fixtures/tflm_tree/`, `tests/unit/test_tflm_ops_generator.py`, and `tests/unit/test_ops_compat.py` verifying `SQUEEZE(INT8)`, `LOGICAL_AND(BOOL)`, `LOGICAL_OR(BOOL)`, `RESHAPE(INT32)`, `BROADCAST_TO(FLOAT32)`, and `SHAPE(INT8->INT32)` classify as `REFERENCE` per FR-006, FR-007, FR-008, T015, T016 (partial)
+- [X] T031 Add end-to-end report and CLI tests in `tests/unit/test_profile_report.py` and `tests/integration/test_profile_cli.py` for a zero-operator pass-through model with `--target` specified and model-level 64-bit/dynamic-shape tensor hazards verifying `target_verdicts`, `tflm_ops_list_version`, and `Model-level hazards:` disclosure in `profile.json` and formatted summary per spec: Edge Case #3, T026 (partial)
+
+---
+
+## Phase 8: Convergence
+
+- [X] T032 Fix operand-slot dtype validation in `src/edgeforge_core/ops_compat.py` (and output-agnostic reference dtype detection in `scripts/generate_tflm_ops.py` if needed for `READ_VARIABLE`/`IF`, regenerating `src/edgeforge_core/data/tflm_ops_<version>.json` if changed) so `INT32` constant shape/perm/block parameter inputs on `TRANSPOSE`, `BATCH_TO_SPACE_ND`, `SPACE_TO_BATCH_ND`, and `TRANSPOSE_CONV` (slot 0 = `output_shape`, slot 1 = `weights`, slot 2 = `input`, slot 3 = `bias`) plus control-input ops `READ_VARIABLE`/`IF` are not falsely flagged `UNSUPPORTED`, and add regression tests in `tests/unit/test_ops_compat.py` verifying valid INT8 `TRANSPOSE` and `TRANSPOSE_CONV` classify as `OPTIMIZED` on CMSIS-NN targets and valid `BATCH_TO_SPACE_ND`/`SPACE_TO_BATCH_ND`/`READ_VARIABLE`/`IF` classify as `REFERENCE` per FR-007, FR-008, US2/AC1, T017 (partial)
+- [X] T033 Extend `_check_dtype_compatibility` and `_check_cmsis_nn_constraints` in `src/edgeforge_core/ops_compat.py` to validate non-constant secondary data inputs, reject mixed quantized activation/output precisions (e.g., `INT8` + `INT16` on elementwise/conv ops outside explicit conversion ops), and reject float-activation with non-float-bias combinations, adding regression tests in `tests/unit/test_ops_compat.py` verifying `ADD(FLOAT32, FLOAT16) -> FLOAT32`, `ADD(INT8, FLOAT32) -> INT8`, `ADD(INT8, INT16) -> INT8`, `CONV_2D(INT8 -> INT16)`, and `CONV_2D(FLOAT32, FLOAT32, INT32 bias)` emit `unsupported_dtype_combo` and classify as `UNSUPPORTED` per FR-007, FR-008, US2/AC4, SC-003, T017 (partial)
+- [X] T034 Update `STATIC_PROFILE_DISCLAIMER` and the `## MCU Target Fit Verdicts` section heading/caption in `src/edgeforge_core/profile_report.py` so MCU target fit verdicts are explicitly labeled as static-analysis-only `"estimate"` results alongside memory and compute figures, and add assertions in `tests/unit/test_profile_report.py` per FR-011, US1/AC4, SC-006, T020 (partial)

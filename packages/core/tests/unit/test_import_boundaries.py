@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from pathlib import Path
 
 from tests.conftest import PACKAGE_ROOT
 
@@ -53,6 +54,9 @@ REQUIRED_TF_FREE_PROFILE_MODULES = (
     "arena_estimator.py",
     "profile_report.py",
     "stages/profile.py",
+    "mcu_targets.py",
+    "verdict.py",
+    "ops_compat.py",
 )
 
 REQUIRED_STRICT_TYPED_PROFILE_TESTS = (
@@ -60,6 +64,11 @@ REQUIRED_STRICT_TYPED_PROFILE_TESTS = (
     "unit/test_arena_estimator.py",
     "unit/test_profile_no_tensorflow.py",
     "unit/test_profile_report.py",
+    "unit/test_mcu_targets.py",
+    "unit/test_verdict.py",
+    "unit/test_tflm_ops_generator.py",
+    "unit/test_ops_compat.py",
+    "contract/test_zoo_manifest_contract.py",
     "integration/test_profile_cli.py",
     "integration/test_profile_converted_model.py",
 )
@@ -140,28 +149,59 @@ def test_litert_worker_imports_litert_lazily_not_at_module_top_level() -> None:
     )
 
 
+def _assert_subprocess_shell_false(py_file: Path, tree: ast.AST) -> None:
+    subprocess_funcs = {"run", "Popen", "call", "check_call", "check_output"}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        is_subproc = (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "subprocess"
+            and func.attr in subprocess_funcs
+        )
+        if not is_subproc:
+            continue
+        shell_kw = next((kw for kw in node.keywords if kw.arg == "shell"), None)
+        assert shell_kw is not None, f"Missing explicit shell=False in {py_file}:{node.lineno}"
+        assert isinstance(shell_kw.value, ast.Constant) and shell_kw.value.value is False, (
+            f"Forbidden shell=True or dynamic shell flag in {py_file}:{node.lineno}"
+        )
+
+
+def _assert_file_strict_type_annotations(py_file: Path, source: str, tree: ast.AST) -> None:
+    assert "from __future__ import annotations" in source, (
+        f"Missing future annotations import in {py_file}"
+    )
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            assert node.returns is not None, (
+                f"Missing return type annotation on {node.name} in {py_file}:{node.lineno}"
+            )
+            all_args = [
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+            ]
+            if node.args.vararg:
+                all_args.append(node.args.vararg)
+            if node.args.kwarg:
+                all_args.append(node.args.kwarg)
+            for arg in all_args:
+                if arg.arg in ("self", "cls"):
+                    continue
+                assert arg.annotation is not None, (
+                    f"Missing type annotation for arg {arg.arg!r} "
+                    f"in {node.name} ({py_file}:{node.lineno})"
+                )
+
+
 def test_subprocess_calls_enforce_shell_false() -> None:
     """Every subprocess invocation in edgeforge_core must explicitly specify shell=False."""
-    subprocess_funcs = {"run", "Popen", "call", "check_call", "check_output"}
     for py_file in sorted(SRC_ROOT.rglob("*.py")):
         tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            is_subproc = (
-                isinstance(func, ast.Attribute)
-                and isinstance(func.value, ast.Name)
-                and func.value.id == "subprocess"
-                and func.attr in subprocess_funcs
-            )
-            if not is_subproc:
-                continue
-            shell_kw = next((kw for kw in node.keywords if kw.arg == "shell"), None)
-            assert shell_kw is not None, f"Missing explicit shell=False in {py_file}:{node.lineno}"
-            assert isinstance(shell_kw.value, ast.Constant) and shell_kw.value.value is False, (
-                f"Forbidden shell=True or dynamic shell flag in {py_file}:{node.lineno}"
-            )
+        _assert_subprocess_shell_false(py_file, tree)
 
 
 def test_strict_type_annotations_across_src_and_tests() -> None:
@@ -177,31 +217,8 @@ def test_strict_type_annotations_across_src_and_tests() -> None:
             else:
                 scanned_tests.add(py_file.relative_to(TESTS_ROOT).as_posix())
             source = py_file.read_text(encoding="utf-8")
-            assert "from __future__ import annotations" in source, (
-                f"Missing future annotations import in {py_file}"
-            )
             tree = ast.parse(source, filename=str(py_file))
-            for node in ast.walk(tree):
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    assert node.returns is not None, (
-                        f"Missing return type annotation on {node.name} in {py_file}:{node.lineno}"
-                    )
-                    all_args = [
-                        *node.args.posonlyargs,
-                        *node.args.args,
-                        *node.args.kwonlyargs,
-                    ]
-                    if node.args.vararg:
-                        all_args.append(node.args.vararg)
-                    if node.args.kwarg:
-                        all_args.append(node.args.kwarg)
-                    for arg in all_args:
-                        if arg.arg in ("self", "cls"):
-                            continue
-                        assert arg.annotation is not None, (
-                            f"Missing type annotation for arg {arg.arg!r} "
-                            f"in {node.name} ({py_file}:{node.lineno})"
-                        )
+            _assert_file_strict_type_annotations(py_file, source, tree)
 
     for required_src in REQUIRED_TF_FREE_PROFILE_MODULES:
         assert required_src in scanned_src, (
@@ -216,3 +233,19 @@ def test_strict_type_annotations_across_src_and_tests() -> None:
         assert required_test in scanned_tests, (
             f"Missing strict-typed profile test module: {required_test}"
         )
+
+
+def test_generate_tflm_ops_script_boundaries_and_strict_typing() -> None:
+    """scripts/generate_tflm_ops.py obeys zero-ML/web imports, shell=False, and strict typing."""
+    script_path = PACKAGE_ROOT / "scripts" / "generate_tflm_ops.py"
+    source = script_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(script_path))
+    imported = _imported_top_modules(tree)
+
+    web_violations = sorted(imported & FORBIDDEN_WEB_MODULES)
+    assert not web_violations, f"Forbidden web import in {script_path.name}: {web_violations}"
+    ml_violations = sorted(imported & FORBIDDEN_ORCHESTRATOR_ML_MODULES)
+    assert not ml_violations, f"Forbidden ML import in {script_path.name}: {ml_violations}"
+
+    _assert_subprocess_shell_false(script_path, tree)
+    _assert_file_strict_type_annotations(script_path, source, tree)

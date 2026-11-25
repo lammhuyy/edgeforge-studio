@@ -29,12 +29,15 @@ def test_parse_fixture_tree_ops_and_cmsis_nn() -> None:
     assert catalog.tflm_commit == "fixture-tree"
     assert catalog.generator_script == "scripts/generate_tflm_ops.py"
     assert re.fullmatch(r"[0-9a-f]{64}", catalog.source_files_sha256)
-    assert len(catalog.tflm_supported_ops) == 17
+    assert len(catalog.tflm_supported_ops) == 22
     assert len(catalog.cmsis_nn_ops) == 8
     assert "NON_MAX_SUPPRESSION_V4" not in catalog.tflm_supported_ops
     assert "CUSTOM" not in catalog.tflm_supported_ops
 
-    assert catalog.tflm_supported_ops["RESHAPE"].supported_dtypes == []
+    for agnostic_op in ("RESHAPE", "SQUEEZE", "BROADCAST_TO", "SHAPE"):
+        assert catalog.tflm_supported_ops[agnostic_op].supported_dtypes == []
+    for bool_op in ("LOGICAL_AND", "LOGICAL_OR"):
+        assert catalog.tflm_supported_ops[bool_op].supported_dtypes == ["BOOL"]
     assert catalog.tflm_supported_ops["CONV_2D"].resolver_method == "AddConv2D"
 
     conv_cmsis = catalog.cmsis_nn_ops["CONV_2D"]
@@ -83,7 +86,9 @@ def test_generator_rejects_invalid_tree_and_missing_version(tmp_path: Path) -> N
     resolver = micro_dir / "micro_mutable_op_resolver.h"
     resolver.write_text(
         "class MicroMutableOpResolver { TfLiteStatus AddRelu() { "
-        "return AddBuiltin(BuiltinOperator_RELU, Register_RELU(), ParseRelu); } };\n",
+        "return AddBuiltin(BuiltinOperator_RELU, Register_RELU(), ParseRelu); } "
+        "TfLiteStatus AddAbs() { "
+        "return AddBuiltin(BuiltinOperator_ABS, Register_ABS(), ParseAbs); } };\n",
         encoding="utf-8",
     )
 
@@ -103,6 +108,11 @@ def test_generator_rejects_invalid_tree_and_missing_version(tmp_path: Path) -> N
     validated = TflmOpsCatalog.model_validate(payload)
     assert validated.tflm_version == "custom-1.0"
     assert "RELU" in validated.tflm_supported_ops
+    assert validated.tflm_supported_ops["ABS"].supported_dtypes == []
+    assert (
+        validated.tflm_supported_ops["ABS"].reference_source
+        == "tensorflow/lite/micro/micro_mutable_op_resolver.h"
+    )
 
 
 def test_bundled_upstream_catalog_validates_and_matches_constraints() -> None:
@@ -128,9 +138,27 @@ def test_bundled_upstream_catalog_validates_and_matches_constraints() -> None:
         "CONCATENATION",
         "QUANTIZE",
         "DEQUANTIZE",
+        "SQUEEZE",
+        "LOGICAL_AND",
+        "LOGICAL_OR",
+        "BROADCAST_TO",
+        "SHAPE",
     }
     assert expected_ops.issubset(catalog.tflm_supported_ops)
     assert "NON_MAX_SUPPRESSION_V4" not in catalog.tflm_supported_ops
+
+    for agnostic_op in (
+        "SQUEEZE",
+        "RESHAPE",
+        "BROADCAST_TO",
+        "SHAPE",
+        "CALL_ONCE",
+        "VAR_HANDLE",
+        "WHILE",
+    ):
+        assert catalog.tflm_supported_ops[agnostic_op].supported_dtypes == []
+    for bool_op in ("LOGICAL_AND", "LOGICAL_OR"):
+        assert catalog.tflm_supported_ops[bool_op].supported_dtypes == ["BOOL"]
 
     conv = catalog.cmsis_nn_ops["CONV_2D"]
     assert "arm_convolve_wrapper_s8" in conv.cmsis_nn_apis

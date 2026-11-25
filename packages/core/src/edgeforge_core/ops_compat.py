@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
@@ -31,6 +32,92 @@ DEFAULT_DATA_DIR: Final[Path] = Path(__file__).resolve().parent / "data"
 
 DTYPE_64BIT: Final[frozenset[str]] = frozenset({"INT64", "FLOAT64", "UINT64", "COMPLEX128"})
 CONVERSION_OPS: Final[frozenset[str]] = frozenset({"QUANTIZE", "DEQUANTIZE", "CAST"})
+
+# TFLite v3 FlatBuffer operand-slot layouts (schema semantics only; op support comes from catalog).
+# Mapping: opcode -> (activation_slot, weight_slot, optional_bias_slot, int32_param_slots)
+_WEIGHTED_OP_SLOTS: Final[dict[str, tuple[int, int, int | None, tuple[int, ...]]]] = {
+    "CONV_2D": (0, 1, 2, ()),
+    "DEPTHWISE_CONV_2D": (0, 1, 2, ()),
+    "FULLY_CONNECTED": (0, 1, 2, ()),
+    "TRANSPOSE_CONV": (2, 1, 3, (0,)),
+    "BATCH_MATMUL": (0, 1, None, ()),
+    "SVDF": (0, 1, 3, ()),
+    "UNIDIRECTIONAL_SEQUENCE_LSTM": (0, 1, None, ()),
+}
+
+_INT32_PARAM_INPUT_SLOTS: Final[dict[str, tuple[int, ...]]] = {
+    "TRANSPOSE": (1,),
+    "BATCH_TO_SPACE_ND": (1, 2),
+    "SPACE_TO_BATCH_ND": (1, 2),
+    "PAD": (1,),
+    "PADV2": (1,),
+    "MIRROR_PAD": (1,),
+    "MEAN": (1,),
+    "SUM": (1,),
+    "REDUCE_MAX": (1,),
+    "REDUCE_MIN": (1,),
+    "REDUCE_ALL": (1,),
+    "REDUCE_PROD": (1,),
+    "REDUCE_ANY": (1,),
+    "ARG_MAX": (1,),
+    "ARG_MIN": (1,),
+    "CUMSUM": (1,),
+    "EXPAND_DIMS": (1,),
+    "GATHER": (1,),
+    "GATHER_ND": (1,),
+    "EMBEDDING_LOOKUP": (0,),
+    "RESIZE_BILINEAR": (1,),
+    "RESIZE_NEAREST_NEIGHBOR": (1,),
+    "REVERSE_V2": (1,),
+    "SLICE": (1, 2),
+    "STRIDED_SLICE": (1, 2, 3),
+    "DYNAMIC_UPDATE_SLICE": (2,),
+    "SPLIT": (0,),
+    "SPLIT_V": (1, 2),
+    "FILL": (0,),
+    "RESHAPE": (1,),
+    "BROADCAST_TO": (1,),
+    "TILE": (1,),
+}
+
+_CONTROL_INPUT_SLOTS: Final[dict[str, tuple[int, ...]]] = {
+    "READ_VARIABLE": (0,),
+    "ASSIGN_VARIABLE": (0,),
+    "IF": (0,),
+    "SELECT": (0,),
+    "SELECT_V2": (0,),
+}
+
+_OUTPUT_DTYPE_AGNOSTIC_OPS: Final[frozenset[str]] = frozenset(
+    {"READ_VARIABLE", "ASSIGN_VARIABLE", "IF"}
+)
+
+_OUTPUT_FIXED_DTYPES: Final[dict[str, frozenset[str]]] = {
+    "EQUAL": frozenset({"BOOL"}),
+    "NOT_EQUAL": frozenset({"BOOL"}),
+    "LESS": frozenset({"BOOL"}),
+    "LESS_EQUAL": frozenset({"BOOL"}),
+    "GREATER": frozenset({"BOOL"}),
+    "GREATER_EQUAL": frozenset({"BOOL"}),
+    "ARG_MAX": frozenset({"INT32"}),
+    "ARG_MIN": frozenset({"INT32"}),
+    "SHAPE": frozenset({"INT32"}),
+}
+
+
+@dataclass(frozen=True)
+class _OperandSlots:
+    """Resolved semantic roles for an operator's FlatBuffer input/output tensors."""
+
+    data_inputs: list[FlatBufferTensorInfo]
+    weight_tensor: FlatBufferTensorInfo | None
+    bias_tensor: FlatBufferTensorInfo | None
+    int_param_inputs: list[FlatBufferTensorInfo]
+    control_inputs: list[FlatBufferTensorInfo]
+    data_outputs: list[FlatBufferTensorInfo]
+    output_dtype_agnostic: bool = False
+    output_fixed_dtypes: frozenset[str] | None = None
+
 
 WarningCode = Literal[
     "unsupported_builtin",
@@ -310,6 +397,72 @@ def _is_exempt_boundary_floatio(
     return False
 
 
+def _extract_operand_slots(
+    op: FlatBufferOperatorInfo,
+    tensors: Sequence[FlatBufferTensorInfo],
+) -> _OperandSlots:
+    """Resolve data, weight, bias, integer parameter, control, and output tensor roles."""
+    raw_inputs = op.raw_input_indices if op.raw_input_indices else op.input_indices
+
+    def _slot_tensor(slot_idx: int) -> FlatBufferTensorInfo | None:
+        if 0 <= slot_idx < len(raw_inputs):
+            t_idx = raw_inputs[slot_idx]
+            if t_idx >= 0:
+                return _tensor_at(tensors, t_idx)
+        return None
+
+    out_tensors = [t for idx in op.output_indices if (t := _tensor_at(tensors, idx)) is not None]
+
+    weighted_spec = _WEIGHTED_OP_SLOTS.get(op.opcode_name)
+    if weighted_spec is not None:
+        act_slot, weight_slot, bias_slot, param_slots = weighted_spec
+        act_t = _slot_tensor(act_slot)
+        data_inputs = [act_t] if act_t is not None else []
+        weight_t = _slot_tensor(weight_slot)
+        bias_t = _slot_tensor(bias_slot) if bias_slot is not None else None
+        int_params = [t for s in param_slots if (t := _slot_tensor(s)) is not None]
+        return _OperandSlots(
+            data_inputs=data_inputs,
+            weight_tensor=weight_t,
+            bias_tensor=bias_t,
+            int_param_inputs=int_params,
+            control_inputs=[],
+            data_outputs=out_tensors,
+        )
+
+    param_set = set(_INT32_PARAM_INPUT_SLOTS.get(op.opcode_name, ()))
+    ctrl_set = set(_CONTROL_INPUT_SLOTS.get(op.opcode_name, ()))
+    is_agnostic = op.opcode_name in _OUTPUT_DTYPE_AGNOSTIC_OPS
+
+    data_inputs_list: list[FlatBufferTensorInfo] = []
+    int_params_list: list[FlatBufferTensorInfo] = []
+    control_inputs_list: list[FlatBufferTensorInfo] = []
+
+    for slot_idx, raw_idx in enumerate(raw_inputs):
+        if raw_idx < 0:
+            continue
+        tensor = _tensor_at(tensors, raw_idx)
+        if tensor is None:
+            continue
+        if slot_idx in ctrl_set:
+            control_inputs_list.append(tensor)
+        elif slot_idx in param_set:
+            int_params_list.append(tensor)
+        elif not is_agnostic:
+            data_inputs_list.append(tensor)
+
+    return _OperandSlots(
+        data_inputs=data_inputs_list,
+        weight_tensor=None,
+        bias_tensor=None,
+        int_param_inputs=int_params_list,
+        control_inputs=control_inputs_list,
+        data_outputs=out_tensors,
+        output_dtype_agnostic=is_agnostic,
+        output_fixed_dtypes=_OUTPUT_FIXED_DTYPES.get(op.opcode_name),
+    )
+
+
 def _is_permitted_16x8_int64_bias(
     op: FlatBufferOperatorInfo,
     tensor: FlatBufferTensorInfo,
@@ -320,10 +473,10 @@ def _is_permitted_16x8_int64_bias(
         return False
     if "INT64" not in cmsis_entry.supported_bias_dtypes:
         return False
-    if len(op.raw_input_indices) < 3 or op.raw_input_indices[2] != tensor.index:
+    slots = _extract_operand_slots(op, tensors)
+    if slots.bias_tensor is None or slots.bias_tensor.index != tensor.index:
         return False
-    act_tensor = _tensor_at(tensors, op.raw_input_indices[0]) if op.raw_input_indices else None
-    return act_tensor is not None and act_tensor.dtype == "INT16"
+    return bool(slots.data_inputs) and slots.data_inputs[0].dtype == "INT16"
 
 
 def _check_dtype_compatibility(
@@ -334,71 +487,141 @@ def _check_dtype_compatibility(
     """Return human-readable dtype or dtype-combo mismatch reasons against reference kernel."""
     issues: list[str] = []
     supported = set(tflm_entry.supported_dtypes)
-    in_tensors = [t for idx in op.input_indices if (t := _tensor_at(tensors, idx)) is not None]
-    out_tensors = [t for idx in op.output_indices if (t := _tensor_at(tensors, idx)) is not None]
+    slots = _extract_operand_slots(op, tensors)
+
+    for p_t in slots.int_param_inputs:
+        if p_t.dtype not in DTYPE_64BIT and p_t.dtype != "INT32":
+            issues.append(
+                f"integer parameter tensor '{p_t.name}' has dtype {p_t.dtype}; "
+                f"{op.opcode_name} expects INT32"
+            )
 
     if supported:
-        if in_tensors and in_tensors[0].dtype not in DTYPE_64BIT:
-            act_dtype = in_tensors[0].dtype
-            if act_dtype not in supported:
+        for ctrl_t in slots.control_inputs:
+            if ctrl_t.dtype not in DTYPE_64BIT and ctrl_t.dtype not in supported:
                 issues.append(
-                    f"activation dtype {act_dtype} is not supported by {op.opcode_name} "
+                    f"control input dtype {ctrl_t.dtype} (tensor '{ctrl_t.name}') is not "
+                    f"supported by {op.opcode_name} "
                     f"(supported: {', '.join(tflm_entry.supported_dtypes)})"
                 )
-        for out_t in out_tensors:
-            if out_t.dtype not in DTYPE_64BIT and out_t.dtype not in supported:
+        for in_t in slots.data_inputs:
+            if in_t.dtype not in DTYPE_64BIT and in_t.dtype not in supported:
                 issues.append(
-                    f"output dtype {out_t.dtype} (tensor '{out_t.name}') is not supported by "
+                    f"activation dtype {in_t.dtype} (tensor '{in_t.name}') is not supported by "
                     f"{op.opcode_name} (supported: {', '.join(tflm_entry.supported_dtypes)})"
                 )
         if (
-            len(op.raw_input_indices) >= 2
-            and op.raw_input_indices[1] >= 0
-            and (w_t := _tensor_at(tensors, op.raw_input_indices[1])) is not None
-            and w_t.is_constant
-            and w_t.dtype not in DTYPE_64BIT
-            and w_t.dtype not in supported
+            slots.weight_tensor is not None
+            and slots.weight_tensor.dtype not in DTYPE_64BIT
+            and slots.weight_tensor.dtype not in supported
         ):
             issues.append(
-                f"weight dtype {w_t.dtype} (tensor '{w_t.name}') is not supported by "
-                f"{op.opcode_name} (supported: {', '.join(tflm_entry.supported_dtypes)})"
+                f"weight dtype {slots.weight_tensor.dtype} (tensor '{slots.weight_tensor.name}') "
+                f"is not supported by {op.opcode_name} "
+                f"(supported: {', '.join(tflm_entry.supported_dtypes)})"
             )
-
-    if op.opcode_name not in CONVERSION_OPS and in_tensors and out_tensors:
-        act_t = in_tensors[0]
-        act_is_float = act_t.dtype in FLOAT_TENSOR_TYPES
-        act_is_qint = act_t.dtype in QUANTIZED_INTEGER_TYPES
-
-        if len(op.raw_input_indices) >= 2 and op.raw_input_indices[1] >= 0:
-            w_t = _tensor_at(tensors, op.raw_input_indices[1])
-            if (
-                w_t is not None
-                and w_t.is_constant
-                and (
-                    (act_is_qint and w_t.dtype in FLOAT_TENSOR_TYPES)
-                    or (act_is_float and w_t.dtype in QUANTIZED_INTEGER_TYPES)
-                )
-            ):
+        if not slots.output_dtype_agnostic:
+            for out_t in slots.data_outputs:
+                if out_t.dtype in DTYPE_64BIT:
+                    continue
+                if slots.output_fixed_dtypes is not None:
+                    if out_t.dtype not in slots.output_fixed_dtypes:
+                        expected_out = ", ".join(sorted(slots.output_fixed_dtypes))
+                        issues.append(
+                            f"output dtype {out_t.dtype} (tensor '{out_t.name}') is not "
+                            f"supported by {op.opcode_name} (expected: {expected_out})"
+                        )
+                elif out_t.dtype not in supported:
+                    issues.append(
+                        f"output dtype {out_t.dtype} (tensor '{out_t.name}') is not supported by "
+                        f"{op.opcode_name} (supported: {', '.join(tflm_entry.supported_dtypes)})"
+                    )
+    elif slots.output_fixed_dtypes is not None and not slots.output_dtype_agnostic:
+        expected_out = ", ".join(sorted(slots.output_fixed_dtypes))
+        for out_t in slots.data_outputs:
+            if out_t.dtype not in DTYPE_64BIT and out_t.dtype not in slots.output_fixed_dtypes:
                 issues.append(
-                    f"hybrid {act_t.dtype} activation + {w_t.dtype} weight combo on "
-                    f"{op.opcode_name} is unsupported on TFLM"
+                    f"output dtype {out_t.dtype} (tensor '{out_t.name}') is not supported by "
+                    f"{op.opcode_name} (expected: {expected_out})"
                 )
 
-        if len(op.raw_input_indices) >= 3 and op.raw_input_indices[2] >= 0:
-            b_t = _tensor_at(tensors, op.raw_input_indices[2])
-            if b_t is not None and act_is_qint and b_t.dtype in FLOAT_TENSOR_TYPES:
-                issues.append(
-                    f"quantized {act_t.dtype} {op.opcode_name} cannot pair with {b_t.dtype} bias"
-                )
+    if (
+        op.opcode_name not in CONVERSION_OPS
+        and not slots.output_dtype_agnostic
+        and slots.data_inputs
+    ):
+        act_t = slots.data_inputs[0]
+        if act_t.dtype not in DTYPE_64BIT:
+            act_is_float = act_t.dtype in FLOAT_TENSOR_TYPES
+            act_is_qint = act_t.dtype in QUANTIZED_INTEGER_TYPES
 
-        for out_t in out_tensors:
-            if (act_is_qint and out_t.dtype in FLOAT_TENSOR_TYPES) or (
-                act_is_float and out_t.dtype in QUANTIZED_INTEGER_TYPES
-            ):
-                issues.append(
-                    f"mixed {act_t.dtype} input -> {out_t.dtype} output on non-conversion op "
-                    f"{op.opcode_name}"
-                )
+            for other_t in slots.data_inputs[1:]:
+                if other_t.dtype not in DTYPE_64BIT and other_t.dtype != act_t.dtype:
+                    issues.append(
+                        f"mismatched input dtypes {act_t.dtype} and {other_t.dtype} "
+                        f"(tensor '{other_t.name}') on {op.opcode_name}"
+                    )
+
+            if (w_t := slots.weight_tensor) is not None and w_t.dtype not in DTYPE_64BIT:
+                if (act_is_qint and w_t.dtype in FLOAT_TENSOR_TYPES) or (
+                    act_is_float and (w_t.dtype in QUANTIZED_INTEGER_TYPES or w_t.dtype == "INT4")
+                ):
+                    issues.append(
+                        f"hybrid {act_t.dtype} activation + {w_t.dtype} weight combo on "
+                        f"{op.opcode_name} is unsupported on TFLM"
+                    )
+                elif act_t.dtype == "INT8" and w_t.dtype == "INT16":
+                    issues.append(
+                        f"unsupported {act_t.dtype} activation + {w_t.dtype} weight combo on "
+                        f"{op.opcode_name}"
+                    )
+                elif act_is_float and w_t.dtype in FLOAT_TENSOR_TYPES and w_t.dtype != act_t.dtype:
+                    issues.append(
+                        f"mismatched float {act_t.dtype} activation + {w_t.dtype} weight combo on "
+                        f"{op.opcode_name}"
+                    )
+
+            if (b_t := slots.bias_tensor) is not None and b_t.dtype not in DTYPE_64BIT:
+                if act_is_qint and b_t.dtype != "INT32":
+                    issues.append(
+                        f"quantized {act_t.dtype} {op.opcode_name} cannot pair with "
+                        f"{b_t.dtype} bias"
+                    )
+                elif act_is_float and b_t.dtype != act_t.dtype:
+                    issues.append(
+                        f"floating-point {act_t.dtype} {op.opcode_name} cannot pair with "
+                        f"{b_t.dtype} bias"
+                    )
+
+            if slots.output_fixed_dtypes is None:
+                for out_t in slots.data_outputs:
+                    if out_t.dtype in DTYPE_64BIT:
+                        continue
+                    if (act_is_qint and out_t.dtype in FLOAT_TENSOR_TYPES) or (
+                        act_is_float and out_t.dtype in QUANTIZED_INTEGER_TYPES
+                    ):
+                        issues.append(
+                            f"mixed {act_t.dtype} input -> {out_t.dtype} output on "
+                            f"non-conversion op {op.opcode_name}"
+                        )
+                    elif (
+                        act_is_qint
+                        and out_t.dtype in QUANTIZED_INTEGER_TYPES
+                        and out_t.dtype != act_t.dtype
+                    ):
+                        issues.append(
+                            f"mismatched quantized precision {act_t.dtype} input -> "
+                            f"{out_t.dtype} output on non-conversion op {op.opcode_name}"
+                        )
+                    elif (
+                        act_is_float
+                        and out_t.dtype in FLOAT_TENSOR_TYPES
+                        and out_t.dtype != act_t.dtype
+                    ):
+                        issues.append(
+                            f"mismatched float precision {act_t.dtype} input -> "
+                            f"{out_t.dtype} output on non-conversion op {op.opcode_name}"
+                        )
 
     return issues
 
@@ -411,43 +634,56 @@ def _check_cmsis_nn_constraints(
     """Validate activation, weight, bias, and symmetry preconditions for CMSIS-NN fast path."""
     unmet: list[str] = []
     act_supported = set(cmsis_entry.supported_dtypes)
-    in_tensors = [t for idx in op.input_indices if (t := _tensor_at(tensors, idx)) is not None]
-    out_tensors = [t for idx in op.output_indices if (t := _tensor_at(tensors, idx)) is not None]
+    slots = _extract_operand_slots(op, tensors)
 
-    if in_tensors and in_tensors[0].dtype not in act_supported:
-        unmet.append(
-            f"input dtype {in_tensors[0].dtype} not in CMSIS-NN dtypes "
-            f"{cmsis_entry.supported_dtypes}"
-        )
-    for out_t in out_tensors:
+    for in_t in slots.data_inputs:
+        if in_t.dtype not in act_supported:
+            unmet.append(
+                f"input dtype {in_t.dtype} (tensor '{in_t.name}') not in CMSIS-NN dtypes "
+                f"{cmsis_entry.supported_dtypes}"
+            )
+    if len(slots.data_inputs) >= 2:
+        primary_dtype = slots.data_inputs[0].dtype
+        for other_t in slots.data_inputs[1:]:
+            if other_t.dtype != primary_dtype:
+                unmet.append(
+                    f"secondary input dtype {other_t.dtype} does not match primary input dtype "
+                    f"{primary_dtype}"
+                )
+
+    for out_t in slots.data_outputs:
         if out_t.dtype not in act_supported:
             unmet.append(
                 f"output dtype {out_t.dtype} not in CMSIS-NN dtypes {cmsis_entry.supported_dtypes}"
             )
+        elif slots.data_inputs and out_t.dtype != slots.data_inputs[0].dtype:
+            unmet.append(
+                f"output dtype {out_t.dtype} does not match input dtype "
+                f"{slots.data_inputs[0].dtype}"
+            )
 
-    if cmsis_entry.supported_weight_dtypes and len(op.raw_input_indices) >= 2:
-        w_t = _tensor_at(tensors, op.raw_input_indices[1])
-        if w_t is not None:
-            if w_t.dtype not in set(cmsis_entry.supported_weight_dtypes):
+    if cmsis_entry.supported_weight_dtypes and slots.weight_tensor is not None:
+        w_t = slots.weight_tensor
+        if w_t.dtype not in set(cmsis_entry.supported_weight_dtypes):
+            unmet.append(
+                f"weight dtype {w_t.dtype} not in CMSIS-NN weight dtypes "
+                f"{cmsis_entry.supported_weight_dtypes}"
+            )
+        if cmsis_entry.requires_symmetric_weights:
+            if w_t.quantization is None:
                 unmet.append(
-                    f"weight dtype {w_t.dtype} not in CMSIS-NN weight dtypes "
-                    f"{cmsis_entry.supported_weight_dtypes}"
+                    f"weight tensor '{w_t.name}' missing symmetric zero_point quantization "
+                    "parameters"
                 )
-            if cmsis_entry.requires_symmetric_weights:
-                if w_t.quantization is None:
-                    unmet.append(
-                        f"weight tensor '{w_t.name}' missing symmetric zero_point quantization "
-                        f"parameters"
-                    )
-                elif any(zp != 0 for zp in w_t.quantization.zero_points):
-                    unmet.append(
-                        f"weight tensor '{w_t.name}' has non-zero zero_point values; "
-                        f"{cmsis_entry.kernel_source} requires symmetric weights (zero_point == 0)"
-                    )
+            elif any(zp != 0 for zp in w_t.quantization.zero_points):
+                unmet.append(
+                    f"weight tensor '{w_t.name}' has non-zero zero_point values; "
+                    f"{cmsis_entry.kernel_source} requires symmetric weights (zero_point == 0)"
+                )
 
-    if cmsis_entry.supported_bias_dtypes and len(op.raw_input_indices) >= 3:
-        b_t = _tensor_at(tensors, op.raw_input_indices[2])
-        if b_t is not None and b_t.dtype not in set(cmsis_entry.supported_bias_dtypes):
+    if cmsis_entry.supported_bias_dtypes and slots.bias_tensor is not None:
+        b_t = slots.bias_tensor
+        if b_t.dtype not in set(cmsis_entry.supported_bias_dtypes):
             unmet.append(
                 f"bias dtype {b_t.dtype} not in CMSIS-NN bias dtypes "
                 f"{cmsis_entry.supported_bias_dtypes}"

@@ -88,6 +88,26 @@ class MicroMutableOpResolver {
     return AddBuiltin(BuiltinOperator_PAD, Register_PAD(), ParsePad);
   }
 
+  TfLiteStatus AddSqueeze() {
+    return AddBuiltin(BuiltinOperator_SQUEEZE, Register_SQUEEZE(), ParseSqueeze);
+  }
+
+  TfLiteStatus AddLogicalAnd() {
+    return AddBuiltin(BuiltinOperator_LOGICAL_AND, Register_LOGICAL_AND(), ParseLogicalAnd);
+  }
+
+  TfLiteStatus AddLogicalOr() {
+    return AddBuiltin(BuiltinOperator_LOGICAL_OR, Register_LOGICAL_OR(), ParseLogicalOr);
+  }
+
+  TfLiteStatus AddBroadcastTo() {
+    return AddBuiltin(BuiltinOperator_BROADCAST_TO, Register_BROADCAST_TO(), ParseBroadcastTo);
+  }
+
+  TfLiteStatus AddShape() {
+    return AddBuiltin(BuiltinOperator_SHAPE, Register_SHAPE(), ParseShape);
+  }
+
   TfLiteStatus AddCustom(const char* name, TFLMRegistration* registration) {
     return kTfLiteOk;
   }

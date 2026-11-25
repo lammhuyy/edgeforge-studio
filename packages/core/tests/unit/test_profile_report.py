@@ -11,7 +11,11 @@ from edgeforge_core.profile_report import (
     build_profile_report,
     format_profile_summary,
 )
-from edgeforge_core.tflite_flatbuffer import inspect_tflite_bytes
+from edgeforge_core.tflite_flatbuffer import (
+    FlatBufferTensorSpec,
+    build_minimal_tflite_flatbuffer,
+    inspect_tflite_bytes,
+)
 from tests.conftest import REPO_ROOT
 from tests.fixtures.tflite_graphs import (
     build_cmsis_nn_optimized_int8_bytes,
@@ -223,9 +227,14 @@ def test_profile_report_with_targets_populates_verdicts_and_summary_tables() -> 
     assert all(tv.verdict == "FITS" for tv in report.target_verdicts)
     assert [op.classification for op in report.operators] == ["OPTIMIZED"] * 4
     assert all(op.remediation_hint is None for op in report.operators)
+    assert "verdict" in report.estimate_disclaimer.lower()
+    assert "static-analysis-only" in report.estimate_disclaimer.lower()
+    assert "estimate" in report.estimate_disclaimer.lower()
 
     summary = format_profile_summary(report)
-    assert "## MCU Target Fit Verdicts" in summary
+    assert "## MCU Target Fit Verdicts (Static-Analysis Estimates)" in summary
+    assert "Verdict (estimate)" in summary
+    assert "static-analysis-only estimates" in summary.lower()
     assert "## Operator Compatibility Summary & Warnings" in summary
     assert expected_catalog.tflm_version in summary
     assert "cortex_m7_512k" in summary
@@ -233,3 +242,45 @@ def test_profile_report_with_targets_populates_verdicts_and_summary_tables() -> 
     assert "No operator compatibility warnings." in summary
     assert "Flash Size (estimate)" in summary
     assert "SRAM Planned Arena (estimate)" in summary
+
+
+def test_zero_op_model_with_target_and_model_level_hazards() -> None:
+    """Zero-op pass-through models with targets still compute verdicts and surface hazards."""
+    target_m7, _ = load_mcu_target_by_name("cortex_m7_512k")
+    expected_catalog, _ = load_tflm_ops_catalog()
+
+    zero_op_bytes = build_minimal_tflite_flatbuffer(
+        tensors=[FlatBufferTensorSpec(name="dyn_i64", shape=[-1, 8], dtype="INT64")],
+        operators=[],
+        subgraph_inputs=[0],
+        subgraph_outputs=[0],
+        description="zero_op_hazards",
+    )
+    insp = inspect_tflite_bytes(zero_op_bytes)
+    arena = estimate_tensor_arena(insp)
+    report = build_profile_report(
+        insp,
+        arena,
+        model_id="zero_op_hazards",
+        run_id="run_unit_008",
+        targets=[target_m7],
+    )
+
+    assert report.operators == []
+    assert report.peak_operator_index is None
+    assert report.tflm_ops_list_version == expected_catalog.tflm_version
+    assert len(report.target_verdicts) == 1
+    assert report.target_verdicts[0].target_name == "cortex_m7_512k"
+    assert report.target_verdicts[0].verdict == "FITS"
+    assert "Model-level hazards:" in report.estimate_disclaimer
+    assert "[dynamic_shape]" in report.estimate_disclaimer
+    assert "[tensor_64bit]" in report.estimate_disclaimer
+
+    summary = format_profile_summary(report)
+    assert "cortex_m7_512k" in summary
+    assert expected_catalog.tflm_version in summary
+    assert "MCU Target Fit Verdicts" in summary
+    assert "Model-level hazards:" in summary
+    assert "[dynamic_shape]" in summary
+    assert "[tensor_64bit]" in summary
+    assert "no operators" in summary.lower()

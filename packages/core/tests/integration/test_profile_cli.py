@@ -12,6 +12,10 @@ from edgeforge_core.cli import invoke_cli
 from edgeforge_core.ops_compat import load_tflm_ops_catalog
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
+from edgeforge_core.tflite_flatbuffer import (
+    FlatBufferTensorSpec,
+    build_minimal_tflite_flatbuffer,
+)
 from tests.conftest import TinyCnnQuantizeWorkspace, validate_against_contract_schema
 from tests.fixtures.tflite_graphs import (
     build_cnn_with_options_and_optional_bias_bytes,
@@ -469,3 +473,64 @@ def test_unknown_target_and_corrupt_catalog_fail_atomically_zero_partials(
     assert p3["ok"] is False
     assert p3["error"]["stage"] == "profile"
     assert "Traceback" not in p3["error"]["log_excerpt"]
+
+
+def test_cli_profile_zero_op_model_with_target_and_model_level_hazards(
+    tmp_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Zero-op CLI profiling with --target evaluates verdicts and surfaces model hazards."""
+    zero_op_bytes = build_minimal_tflite_flatbuffer(
+        tensors=[FlatBufferTensorSpec(name="dyn_i64", shape=[-1, 8], dtype="INT64")],
+        operators=[],
+        subgraph_inputs=[0],
+        subgraph_outputs=[0],
+        description="zero_op_hazards_cli",
+    )
+    model_path = write_tflite_fixture(tmp_path / "zero_op_hazards.tflite", zero_op_bytes)
+    expected_catalog, _ = load_tflm_ops_catalog()
+
+    code, stdout_text, stderr_text = invoke_cli(
+        ["profile", str(model_path), "--target", "cortex_m7_512k"]
+    )
+    assert code == 0, stderr_text
+    assert stderr_text == ""
+    assert "MCU Target Fit Verdicts" in stdout_text
+    assert "cortex_m7_512k" in stdout_text
+    assert "FITS" in stdout_text
+    assert expected_catalog.tflm_version in stdout_text
+    assert "Model-level hazards:" in stdout_text
+    assert "[dynamic_shape]" in stdout_text
+    assert "[tensor_64bit]" in stdout_text
+    assert "no operators" in stdout_text.lower()
+
+    out_json = tmp_path / "zero_op_hazards.profile.json"
+    j_code, j_stdout, j_stderr = invoke_cli(
+        [
+            "profile",
+            str(model_path),
+            "--target",
+            "cortex_m7_512k",
+            "--output",
+            str(out_json),
+            "--json",
+        ]
+    )
+    assert j_code == 0, j_stderr
+    assert j_stderr == ""
+    envelope = json.loads(j_stdout)
+    validate_against_contract_schema(
+        envelope, "core-facade/schemas/cli-profile.schema.json", contracts_registry
+    )
+    prof = envelope["data"]["profile"]
+    validate_against_contract_schema(
+        prof, "run-record/schemas/profile.schema.json", contracts_registry
+    )
+    assert prof["operators"] == []
+    assert prof["tflm_ops_list_version"] == expected_catalog.tflm_version
+    assert len(prof["target_verdicts"]) == 1
+    assert prof["target_verdicts"][0]["target_name"] == "cortex_m7_512k"
+    assert prof["target_verdicts"][0]["verdict"] == "FITS"
+    assert "Model-level hazards:" in prof["estimate_disclaimer"]
+    assert "[dynamic_shape]" in prof["estimate_disclaimer"]
+    assert "[tensor_64bit]" in prof["estimate_disclaimer"]

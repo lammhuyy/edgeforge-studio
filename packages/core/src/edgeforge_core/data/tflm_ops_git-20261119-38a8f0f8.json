@@ -424,7 +424,7 @@
   },
   "generator_script": "scripts/generate_tflm_ops.py",
   "schema_version": "1.0.0",
-  "source_files_sha256": "10c30eeff2c2df5dd7cea4c9ecff78bfd1083424f6db78cdbddaa850cebed2db",
+  "source_files_sha256": "cf2ddc5c0d8b3315b2b8167dea354e976e8ab78214449df6368aab8344c82366",
   "tflm_commit": "38a8f0f87302817ddfa99e6a995c7b71ef7118fe",
   "tflm_source_url": "https://github.com/tensorflow/tflite-micro",
   "tflm_supported_ops": {
@@ -448,8 +448,7 @@
         "FLOAT32",
         "INT16",
         "INT32",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "ADD_N": {
@@ -459,9 +458,7 @@
       "resolver_method": "AddAddN",
       "supported_dtypes": [
         "FLOAT32",
-        "INT16",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "ARG_MAX": {
@@ -504,8 +501,7 @@
       "supported_dtypes": [
         "FLOAT32",
         "INT16",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "BATCH_MATMUL": {
@@ -544,24 +540,14 @@
       "reference_source": "tensorflow/lite/micro/kernels/broadcast_to.cc",
       "registration_symbol": "Register_BROADCAST_TO",
       "resolver_method": "AddBroadcastTo",
-      "supported_dtypes": [
-        "INT32",
-        "INT64",
-        "STRING"
-      ]
+      "supported_dtypes": []
     },
     "CALL_ONCE": {
       "builtin_code": "CALL_ONCE",
       "reference_source": "tensorflow/lite/micro/kernels/call_once.cc",
       "registration_symbol": "Register_CALL_ONCE",
       "resolver_method": "AddCallOnce",
-      "supported_dtypes": [
-        "FLOAT32",
-        "INT16",
-        "INT4",
-        "INT8",
-        "UINT8"
-      ]
+      "supported_dtypes": []
     },
     "CAST": {
       "builtin_code": "CAST",
@@ -630,10 +616,8 @@
       "resolver_method": "AddCumSum",
       "supported_dtypes": [
         "FLOAT32",
-        "INT16",
         "INT32",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "DEPTHWISE_CONV_2D": {
@@ -677,10 +661,8 @@
       "resolver_method": "AddDiv",
       "supported_dtypes": [
         "FLOAT32",
-        "INT16",
         "INT32",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "DYNAMIC_UPDATE_SLICE": {
@@ -802,8 +784,7 @@
         "INT16",
         "INT32",
         "INT4",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "GATHER": {
@@ -948,11 +929,7 @@
       "registration_symbol": "Register_LOGICAL_AND",
       "resolver_method": "AddLogicalAnd",
       "supported_dtypes": [
-        "FLOAT32",
-        "INT16",
-        "INT4",
-        "INT8",
-        "UINT8"
+        "BOOL"
       ]
     },
     "LOGICAL_NOT": {
@@ -970,11 +947,7 @@
       "registration_symbol": "Register_LOGICAL_OR",
       "resolver_method": "AddLogicalOr",
       "supported_dtypes": [
-        "FLOAT32",
-        "INT16",
-        "INT4",
-        "INT8",
-        "UINT8"
+        "BOOL"
       ]
     },
     "LOGISTIC": {
@@ -1019,8 +992,7 @@
       "supported_dtypes": [
         "FLOAT32",
         "INT16",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "MEAN": {
@@ -1069,8 +1041,7 @@
         "FLOAT32",
         "INT16",
         "INT32",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "NEG": {
@@ -1226,13 +1197,7 @@
       "reference_source": "tensorflow/lite/micro/kernels/reshape.cc",
       "registration_symbol": "Register_RESHAPE",
       "resolver_method": "AddReshape",
-      "supported_dtypes": [
-        "FLOAT32",
-        "INT16",
-        "INT4",
-        "INT8",
-        "UINT8"
-      ]
+      "supported_dtypes": []
     },
     "RESIZE_BILINEAR": {
       "builtin_code": "RESIZE_BILINEAR",
@@ -1309,9 +1274,7 @@
       "reference_source": "tensorflow/lite/micro/kernels/shape.cc",
       "registration_symbol": "Register_SHAPE",
       "resolver_method": "AddShape",
-      "supported_dtypes": [
-        "INT32"
-      ]
+      "supported_dtypes": []
     },
     "SIN": {
       "builtin_code": "SIN",
@@ -1426,9 +1389,7 @@
       "reference_source": "tensorflow/lite/micro/kernels/squeeze.cc",
       "registration_symbol": "Register_SQUEEZE",
       "resolver_method": "AddSqueeze",
-      "supported_dtypes": [
-        "STRING"
-      ]
+      "supported_dtypes": []
     },
     "STRIDED_SLICE": {
       "builtin_code": "STRIDED_SLICE",
@@ -1452,8 +1413,7 @@
         "FLOAT32",
         "INT16",
         "INT32",
-        "INT8",
-        "UINT8"
+        "INT8"
       ]
     },
     "SUM": {
@@ -1541,26 +1501,14 @@
       "reference_source": "tensorflow/lite/micro/kernels/var_handle.cc",
       "registration_symbol": "Register_VAR_HANDLE",
       "resolver_method": "AddVarHandle",
-      "supported_dtypes": [
-        "FLOAT32",
-        "INT16",
-        "INT4",
-        "INT8",
-        "UINT8"
-      ]
+      "supported_dtypes": []
     },
     "WHILE": {
       "builtin_code": "WHILE",
       "reference_source": "tensorflow/lite/micro/kernels/while.cc",
       "registration_symbol": "Register_WHILE",
       "resolver_method": "AddWhile",
-      "supported_dtypes": [
-        "FLOAT32",
-        "INT16",
-        "INT4",
-        "INT8",
-        "UINT8"
-      ]
+      "supported_dtypes": []
     },
     "ZEROS_LIKE": {
       "builtin_code": "ZEROS_LIKE",

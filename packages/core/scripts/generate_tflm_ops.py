@@ -68,6 +68,44 @@ _FILTER_OFFSET_ASSIGN_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:filter_offset|rhs_offset)\s*=\s*-"
 )
 _DSP_MACRO_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:ARM_MATH_DSP|__ARM_FEATURE_DSP)\b")
+_GET_TENSOR_DATA_TYPE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bGetTensorData\s*<\s*(?:const\s+)?([A-Za-z0-9_]+)\s*>\s*\("
+)
+_GET_TENSOR_DATA_INPUT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bGetTensorData\s*<[^>]+>\s*\(\s*input\b"
+)
+_ENSURE_NOT_TYPE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bTF_LITE_ENSURE\s*\([^;]*?!=\s*kTfLite[A-Za-z0-9_]+\b"
+)
+_CASE_KTF_RE: Final[re.Pattern[str]] = re.compile(r"\bcase\s+kTfLite[A-Za-z0-9_]+\b")
+_POS_INPUT_TYPE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\binput(?:_tensor)?(?:->|\.)type\s*==\s*kTfLite[A-Za-z0-9_]+"
+    r"|\bkTfLite[A-Za-z0-9_]+\s*==\s*input(?:_tensor)?(?:->|\.)type"
+    r"|\bTF_LITE_ENSURE_EQ\s*\([^;]*\binput(?:_tensor)?(?:->|\.)type"
+    r"\s*,\s*kTfLite[A-Za-z0-9_]+)"
+)
+_OUTPUT_ONLY_TYPE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\boutput(?:_tensor)?(?:->|\.)type\s*[!=]=\s*kTfLite[A-Za-z0-9_]+\b"
+)
+_IF_KW_RE: Final[re.Pattern[str]] = re.compile(r"\bif\s*\(")
+
+_SHARED_KERNEL_UTILITY_STEMS: Final[frozenset[str]] = frozenset(
+    {"kernel_util", "micro_tensor_utils", "kernel_runner"}
+)
+
+_CPP_SCALAR_TO_DTYPE: Final[dict[str, str]] = {
+    "bool": "BOOL",
+    "float": "FLOAT32",
+    "double": "FLOAT64",
+    "int8_t": "INT8",
+    "uint8_t": "UINT8",
+    "int16_t": "INT16",
+    "uint16_t": "UINT16",
+    "int32_t": "INT32",
+    "uint32_t": "UINT32",
+    "int64_t": "INT64",
+    "uint64_t": "UINT64",
+}
 
 # Maps TFLite C++ TfLiteType enumerators found in kernel sources to canonical dtype strings.
 _CPP_TYPE_TO_DTYPE: Final[dict[str, str]] = {
@@ -336,6 +374,84 @@ def _extract_dtypes(text: str) -> list[str]:
     return sorted(dtypes)
 
 
+def _strip_error_type_rejection_ifs(text: str) -> str:
+    """Remove `if (cond_on_kTfLite) { ... return kTfLiteError; }` guard blocks."""
+    spans: list[tuple[int, int]] = []
+    for match in _IF_KW_RE.finditer(text):
+        open_paren = match.end() - 1
+        close_paren = _find_matching_delimiter(text, open_paren, "(", ")")
+        if close_paren == -1:
+            continue
+        cond = text[open_paren + 1 : close_paren]
+        if "kTfLite" not in cond or "==" not in cond or "!=" in cond:
+            continue
+        brace_idx = close_paren + 1
+        while brace_idx < len(text) and text[brace_idx].isspace():
+            brace_idx += 1
+        if brace_idx >= len(text) or text[brace_idx] != "{":
+            continue
+        close_brace = _find_matching_delimiter(text, brace_idx, "{", "}")
+        if close_brace == -1:
+            continue
+        body = text[brace_idx + 1 : close_brace]
+        if (
+            "return kTfLiteError" in body
+            and "return kTfLiteOk" not in body
+            and "switch" not in body
+        ):
+            spans.append((match.start(), close_brace + 1))
+
+    if not spans:
+        return text
+
+    out: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        if start < cursor:
+            continue
+        out.append(text[cursor:start])
+        out.append(" ")
+        cursor = end
+    out.append(text[cursor:])
+    return "".join(out)
+
+
+def _is_dtype_agnostic_reference_kernel(cleaned: str) -> bool:
+    """Detect untyped byte-copy or output-only metadata kernels from C++ structure."""
+    if _CASE_KTF_RE.search(cleaned) is not None:
+        return False
+    if "->data.raw" in cleaned and _POS_INPUT_TYPE_RE.search(cleaned) is None:
+        return True
+    return bool(
+        _OUTPUT_ONLY_TYPE_RE.search(cleaned) is not None
+        and _GET_TENSOR_DATA_INPUT_RE.search(cleaned) is None
+        and not _extract_dtypes(_OUTPUT_ONLY_TYPE_RE.sub("", cleaned))
+    )
+
+
+def _extract_reference_dtypes(text: str) -> tuple[list[str], bool]:
+    """Extract positive reference-kernel dtypes and whether the kernel is dtype-agnostic."""
+    cleaned = _strip_error_type_rejection_ifs(text)
+    if _is_dtype_agnostic_reference_kernel(cleaned):
+        return [], True
+
+    no_neg = _ENSURE_NOT_TYPE_RE.sub("", cleaned)
+    dtypes = _extract_dtypes(no_neg)
+    if dtypes:
+        return dtypes, False
+
+    if "->data.raw" not in cleaned:
+        scalar_dtypes = {
+            _CPP_SCALAR_TO_DTYPE[tok]
+            for tok in _GET_TENSOR_DATA_TYPE_RE.findall(cleaned)
+            if tok in _CPP_SCALAR_TO_DTYPE
+        }
+        if scalar_dtypes:
+            return sorted(scalar_dtypes), False
+
+    return [], False
+
+
 def _extract_function_bodies(stripped_text: str) -> dict[str, str]:
     """Index simple single-file function bodies by function identifier for targeted slicing."""
     bodies: dict[str, str] = {}
@@ -473,6 +589,8 @@ def _load_kernel_companions(
 
     raw = text_cache[cc_path]
     for inc in _INCLUDE_KERNEL_RE.findall(raw):
+        if "/" in inc or Path(inc).stem in _SHARED_KERNEL_UTILITY_STEMS:
+            continue
         inc_path = micro_dir / "kernels" / inc
         if inc_path.is_file() and inc_path not in companions:
             companions.append(inc_path)
@@ -729,7 +847,7 @@ def generate_catalog_from_tflm_tree(
 
         matched = _match_reference_registration(builtin_code, reg_symbol, reg_index)
         if matched is None:
-            ref_source = ""
+            ref_source = resolver_path.relative_to(root).as_posix()
             supported_dtypes: list[str] = []
         else:
             ref_cc_path, reg_body = matched
@@ -742,9 +860,11 @@ def generate_catalog_from_tflm_tree(
             stripped_ref = _strip_cpp_comments(text_cache[ref_cc_path])
             local_bodies = _extract_function_bodies(stripped_ref)
             reachable = _collect_reachable_text(reg_body, local_bodies, stripped_companions)
-            supported_dtypes = _extract_dtypes(reachable)
-            if not supported_dtypes:
-                supported_dtypes = _extract_dtypes("\n".join([stripped_ref, *stripped_companions]))
+            supported_dtypes, is_agnostic = _extract_reference_dtypes(reachable)
+            if not supported_dtypes and not is_agnostic:
+                supported_dtypes, _ = _extract_reference_dtypes(
+                    "\n".join([stripped_ref, *stripped_companions])
+                )
             ref_source = ref_cc_path.relative_to(root).as_posix()
 
         supported_ops[builtin_code] = {
@@ -844,6 +964,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Explicit output JSON file path (overrides --output-dir naming).",
     )
     parser.add_argument(
+        "--tflm-version",
         "--version",
         dest="tflm_version",
         type=str,

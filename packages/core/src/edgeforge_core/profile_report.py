@@ -31,9 +31,10 @@ from edgeforge_core.tflite_flatbuffer import TfliteModelInspection
 from edgeforge_core.verdict import evaluate_targets
 
 STATIC_PROFILE_DISCLAIMER = (
-    "All memory and compute figures are static analysis estimates only. Neither TensorFlow nor "
-    "a TFLite Micro interpreter was executed. Kernel scratch buffers (for example, CMSIS-NN) "
-    "and TFLite Micro interpreter overhead are not captured."
+    "All memory, compute, and MCU target fit verdict figures are static-analysis-only "
+    "estimates. Neither TensorFlow nor a TFLite Micro interpreter was executed. Kernel "
+    "scratch buffers (for example, CMSIS-NN) and TFLite Micro interpreter overhead are not "
+    "captured."
 )
 
 DYNAMIC_SHAPE_DISCLAIMER_NOTE = (
@@ -333,7 +334,7 @@ def format_profile_summary(report: ProfileReport) -> str:
             "operators classified conservatively without target CMSIS-NN/DSP acceleration)."
         )
 
-    lines.extend(["", "## MCU Target Fit Verdicts", ""])
+    lines.extend(["", "## MCU Target Fit Verdicts (Static-Analysis Estimates)", ""])
     if not report.target_verdicts:
         lines.append(
             "_No MCU targets evaluated (pass `--target <name>` to evaluate Flash/SRAM verdicts)._"
@@ -341,7 +342,10 @@ def format_profile_summary(report: ProfileReport) -> str:
     else:
         lines.extend(
             [
-                "| Target | Verdict | Limiting Resource | Margin % (Threshold) | "
+                "_All target verdicts and Flash/SRAM headroom values below are "
+                "static-analysis-only estimates._",
+                "",
+                "| Target | Verdict (estimate) | Limiting Resource | Margin % (Threshold) | "
                 "Flash Used / Budget (B) | SRAM Used / Avail (B) |",
                 "|---|---|---|---:|---:|---:|",
             ]

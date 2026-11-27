@@ -2,15 +2,10 @@
   "version": "1.4.4.dev0",
   "integration_state_schema": 1,
   "installed_integrations": [
-    "agy",
-    "command-code"
+    "agy"
   ],
   "integration_settings": {
     "agy": {
-      "script": "sh",
-      "invoke_separator": "-"
-    },
-    "command-code": {
       "script": "sh",
       "invoke_separator": "-"
     }

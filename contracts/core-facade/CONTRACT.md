@@ -2,7 +2,7 @@
 
 - **Owner**: `core`
 - **Consumers**: `api`
-- **Schema Version**: `1.4.0`
+- **Schema Version**: `1.5.0`
 
 ## Purpose
 

@@ -52,6 +52,7 @@ markers = [
     "gpu: tests requiring GPU or full MobileNetV2 parity execution",
     "slow: long-running integration tests",
     "hardware: tests requiring physical edge hardware",
+    "arm_compile: optional tests requiring arm-none-eabi-gcc cross-compiler",
 ]
 
 [tool.mypy]

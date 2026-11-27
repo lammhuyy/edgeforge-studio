@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.5.0",
+  "command": "export",
+  "ok": true,
+  "data": {
+    "bundle_dir_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full",
+    "tflite_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/model.tflite",
+    "header_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/model_data.h",
+    "metadata_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/model_metadata.json",
+    "bundle_sha256": "not-a-valid-sha256",
+    "metadata": {
+      "schema_version": "1.1.0",
+      "model_id": "mobilenetv2_035_96",
+      "run_id": "run_20261127_001",
+      "variant": "int8_full",
+      "model_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "analysis_mode": "static_analysis_only",
+      "inputs": [
+        {
+          "name": "input_0",
+          "shape": [1, 96, 96, 3],
+          "dtype": "int8",
+          "scale": [0.007843137718737125],
+          "zero_point": [-1],
+          "per_channel": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output_0",
+          "shape": [1, 10],
+          "dtype": "int8",
+          "scale": [0.00390625],
+          "zero_point": [-128],
+          "per_channel": false
+        }
+      ],
+      "preprocess": {
+        "resize_mode": "bilinear",
+        "keep_aspect": false,
+        "color_order": "RGB",
+        "mean": [0.485, 0.456, 0.406],
+        "std": [0.229, 0.224, 0.225],
+        "scale": 0.00392156862745098
+      },
+      "labels": ["airplane"],
+      "operators": [
+        {
+          "builtin_code": "CONV_2D",
+          "version": 3,
+          "custom_op_name": null,
+          "classification": "OPTIMIZED"
+        }
+      ],
+      "arena_estimates": {
+        "lower_bound_bytes": 16384,
+        "planned_estimate_bytes": 20480,
+        "label": "estimate",
+        "alignment_bytes": 16
+      },
+      "flash_estimate": {
+        "bytes": 65536,
+        "label": "estimate",
+        "folded_into_arena": false
+      },
+      "target_verdicts": [],
+      "operator_resolver_snippet": "tflite::MicroMutableOpResolver<1> resolver;\nresolver.AddConv2D();",
+      "mcu_ready": true,
+      "mcu_ready_reasons": ["OK"]
+    }
+  },
+  "error": null
+}

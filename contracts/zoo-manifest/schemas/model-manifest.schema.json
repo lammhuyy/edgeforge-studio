@@ -150,7 +150,7 @@
       "properties": {
         "kind": {
           "type": "string",
-          "enum": ["logits", "probabilities", "yolo_raw"]
+          "enum": ["logits", "probabilities", "yolo_raw", "yolo_split_norm"]
         },
         "num_classes": {
           "type": "integer",
@@ -163,6 +163,16 @@
             "type": "string",
             "minLength": 1
           }
+        },
+        "tensors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/output_tensor_spec"
+          }
+        },
+        "postprocess": {
+          "$ref": "#/$defs/detection_postprocess_spec"
         }
       }
     },
@@ -216,6 +226,11 @@
           "minimum": -1.0,
           "maximum": 1.0,
           "default": 0.9
+        },
+        "min_unique_bins": {
+          "type": "integer",
+          "minimum": 2,
+          "default": 2
         }
       }
     },
@@ -246,6 +261,75 @@
     }
   },
   "$defs": {
+    "output_tensor_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "role", "shape"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": ["boxes_norm", "class_scores", "logits", "probabilities"]
+        },
+        "shape": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "value_range": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number" }
+        }
+      }
+    },
+    "detection_postprocess_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "box_format": {
+          "type": "string",
+          "enum": ["cxcywh_norm", "xyxy_norm"],
+          "default": "cxcywh_norm"
+        },
+        "conf_threshold": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.25
+        },
+        "eval_conf_threshold": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.001
+        },
+        "iou_threshold": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.45
+        },
+        "eval_iou_threshold": {
+          "type": "number",
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "default": 0.65
+        },
+        "max_detections": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 300
+        }
+      }
+    },
     "dataset_split": {
       "type": "object",
       "additionalProperties": false,

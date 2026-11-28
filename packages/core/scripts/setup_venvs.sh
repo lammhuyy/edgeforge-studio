@@ -87,7 +87,7 @@ verify_env_imports() {
   local env_name="$1"
   local py_bin="$VENVS_DIR/$env_name/bin/python"
   if [[ "$env_name" == "torch-export" ]]; then
-    "$py_bin" -c "import torch, torchvision, onnx, onnxruntime, numpy, pydantic, yaml; print(f'torch-export ok: torch={torch.__version__} onnx={onnx.__version__} ort={onnxruntime.__version__}')"
+    "$py_bin" -c "import torch, torchvision, ultralytics, onnx, onnxruntime, numpy, pydantic, yaml; print(f'torch-export ok: torch={torch.__version__} ultralytics={ultralytics.__version__} onnx={onnx.__version__} ort={onnxruntime.__version__}')"
   else
     "$py_bin" -c "import tensorflow, tf_keras, onnx2tf, onnx, onnxruntime, onnx_graphsurgeon, sng4onnx, numpy, pydantic, yaml; print(f'tf-convert ok: tf={tensorflow.__version__} onnx2tf={onnx2tf.__version__} ort={onnxruntime.__version__}')"
   fi

@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edgeforge.local/contracts/golden-vectors/yolo-postprocess-vector.schema.json",
+  "title": "Golden Split-Head YOLO Detection Postprocess Vector",
+  "description": "Deterministic split-head normalized boxes + class scores to post-NMS rescaled image-space boxes parity vector.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "vector_id",
+    "description",
+    "boxes_norm",
+    "class_scores",
+    "params",
+    "expected_boxes",
+    "tolerance"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "vector_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "boxes_norm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shape", "layout", "data"],
+      "properties": {
+        "shape": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "integer", "minimum": 1 }
+        },
+        "layout": { "type": "string", "const": "cxcywh_norm" },
+        "data": {
+          "type": "array",
+          "minItems": 1
+        }
+      }
+    },
+    "class_scores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shape", "layout", "data"],
+      "properties": {
+        "shape": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": { "type": "integer", "minimum": 1 }
+        },
+        "layout": { "type": "string", "const": "class_probs" },
+        "data": {
+          "type": "array",
+          "minItems": 1
+        }
+      }
+    },
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "conf_threshold",
+        "iou_threshold",
+        "max_detections",
+        "input_width",
+        "input_height",
+        "orig_width",
+        "orig_height",
+        "resize_mode"
+      ],
+      "properties": {
+        "conf_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "iou_threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+        "max_detections": { "type": "integer", "minimum": 1 },
+        "input_width": { "type": "integer", "minimum": 1 },
+        "input_height": { "type": "integer", "minimum": 1 },
+        "orig_width": { "type": "integer", "minimum": 1 },
+        "orig_height": { "type": "integer", "minimum": 1 },
+        "resize_mode": {
+          "type": "string",
+          "enum": ["letterbox", "bilinear", "none"]
+        }
+      }
+    },
+    "expected_boxes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["xyxy", "class_id", "score"],
+        "properties": {
+          "xyxy": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": { "type": "number" }
+          },
+          "class_id": { "type": "integer", "minimum": 0 },
+          "score": { "type": "number", "minimum": 0, "maximum": 1 }
+        }
+      }
+    },
+    "tolerance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["coord_atol", "score_atol"],
+      "properties": {
+        "coord_atol": { "type": "number", "minimum": 0 },
+        "score_atol": { "type": "number", "minimum": 0 }
+      }
+    }
+  }
+}

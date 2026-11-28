@@ -2,11 +2,11 @@
 
 - **Owner**: `core`
 - **Consumers**: `api`
-- **Schema Version**: `1.3.0`
+- **Schema Version**: `1.4.0`
 
 ## Purpose
 
-Defines the declarative YAML schemas for curated zoo model manifests (`model-manifest`) and reference MCU target profiles (`mcu-target`). The `preprocess` block inside `model-manifest` serves as the single source of truth across calibration, evaluation, host checks, and the Raspberry Pi 5 edge runner.
+Defines the declarative YAML schemas for curated zoo model manifests (`model-manifest`) and reference MCU target profiles (`mcu-target`). The `preprocess` block inside `model-manifest` serves as the single source of truth across calibration, evaluation, host checks, and the Raspberry Pi 5 edge runner. Optional `1.4.0` fields add multi-output split detection descriptors (`output.kind: "yolo_split_norm"`, `output.tensors`, `output.postprocess`) and `quantization.min_unique_bins`.
 
 ## Owner
 

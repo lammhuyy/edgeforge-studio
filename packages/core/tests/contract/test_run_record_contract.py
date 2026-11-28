@@ -12,6 +12,7 @@ from referencing import Registry
 from edgeforge_core.ops_compat import load_tflm_ops_catalog
 from edgeforge_core.provenance import (
     ArtifactDigest,
+    EvaluationReport,
     GitProvenance,
     QuantizedVariantRecord,
     RunStageManifest,
@@ -24,6 +25,7 @@ from edgeforge_core.stages.profile import run_profile_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 from edgeforge_core.store import atomic_write_bytes, atomic_write_json, compute_bytes_sha256
 from tests.conftest import (
+    CONTRACTS_ROOT,
     TinyCnnEvaluateWorkspace,
     TinyCnnQuantizeWorkspace,
     TinyCnnWorkspace,
@@ -502,3 +504,57 @@ def test_export_emits_valid_run_record_manifest(
     )
     assert second_manifest["rerun_comparison"] is not None
     assert second_manifest["rerun_comparison"]["output_hashes_matched"] is True
+
+
+def test_run_record_v150_multi_output_manifest_and_detection_evaluation_fixtures(
+    contracts_registry: Registry[Any],
+) -> None:
+    """run-record v1.5.0 valid fixtures round-trip via Pydantic and invalid fixtures reject."""
+    import pytest
+    from pydantic import ValidationError
+
+    rr_dir = CONTRACTS_ROOT / "run-record" / "fixtures"
+    valid_manifest_path = rr_dir / "valid" / "manifest--quantize-int8-split-head.json"
+    raw_manifest = json.loads(valid_manifest_path.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        raw_manifest,
+        "run-record/schemas/manifest.schema.json",
+        contracts_registry,
+    )
+    parsed_manifest = RunStageManifest.model_validate(raw_manifest)
+    assert parsed_manifest.collapse_detected is False
+    assert parsed_manifest.output_tensors is not None
+    assert [t.tensor_name for t in parsed_manifest.output_tensors] == ["boxes", "scores"]
+    validate_against_contract_schema(
+        parsed_manifest.model_dump(mode="json"),
+        "run-record/schemas/manifest.schema.json",
+        contracts_registry,
+    )
+
+    bad_manifest_path = rr_dir / "invalid" / "manifest--collapsed-missing-reason.json"
+    bad_manifest = json.loads(bad_manifest_path.read_text(encoding="utf-8"))
+    with pytest.raises(ValidationError):
+        RunStageManifest.model_validate(bad_manifest)
+
+    valid_eval_path = rr_dir / "valid" / "evaluation--detection-yolov8n-subset500.json"
+    raw_eval = json.loads(valid_eval_path.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        raw_eval,
+        "run-record/schemas/evaluation.schema.json",
+        contracts_registry,
+    )
+    parsed_eval = EvaluationReport.model_validate(raw_eval)
+    assert parsed_eval.task == "detection"
+    assert parsed_eval.dataset_provenance.is_subset is True
+    assert parsed_eval.dataset_provenance.subset_label
+    assert parsed_eval.recommended_variant == "fp16"
+    validate_against_contract_schema(
+        parsed_eval.model_dump(mode="json"),
+        "run-record/schemas/evaluation.schema.json",
+        contracts_registry,
+    )
+
+    bad_eval_path = rr_dir / "invalid" / "evaluation--subset-missing-label.json"
+    bad_eval = json.loads(bad_eval_path.read_text(encoding="utf-8"))
+    with pytest.raises(ValidationError):
+        EvaluationReport.model_validate(bad_eval)

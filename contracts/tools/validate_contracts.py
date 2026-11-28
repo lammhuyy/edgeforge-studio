@@ -456,7 +456,7 @@ def check_semantic_invariants(contract_name: str, target: str, payload: Any) -> 
                         f"(shared path={cal_path!r}, split={cal_split!r})"
                     )
 
-    if contract_name == "golden-vectors" and target == "yolo-nms-vector":
+    if contract_name == "golden-vectors" and target in ("yolo-nms-vector", "yolo-postprocess-vector"):
         boxes = payload.get("expected_boxes")
         if isinstance(boxes, list):
             for idx, box in enumerate(boxes):
@@ -470,6 +470,30 @@ def check_semantic_invariants(contract_name: str, target: str, payload: Any) -> 
                             errors.append(
                                 f"$.expected_boxes[{idx}].xyxy: invalid box coordinates {xyxy!r} (expected x2 >= x1 and y2 >= y1)"
                             )
+        if target == "yolo-postprocess-vector":
+            b_obj = payload.get("boxes_norm")
+            s_obj = payload.get("class_scores")
+            if isinstance(b_obj, dict) and isinstance(s_obj, dict):
+                b_shape = b_obj.get("shape")
+                s_shape = s_obj.get("shape")
+                if (
+                    isinstance(b_shape, list)
+                    and isinstance(s_shape, list)
+                    and len(b_shape) == 3
+                    and len(s_shape) == 3
+                ):
+                    if b_shape[1] != 4:
+                        errors.append(
+                            f"$.boxes_norm.shape[1]: expected 4 box coordinates, got {b_shape[1]!r}"
+                        )
+                    if b_shape[0] != s_shape[0]:
+                        errors.append(
+                            f"$.class_scores.shape[0]: batch {s_shape[0]!r} does not match boxes_norm batch {b_shape[0]!r}"
+                        )
+                    if b_shape[2] != s_shape[2]:
+                        errors.append(
+                            f"$.class_scores.shape[2]: anchors {s_shape[2]!r} does not match boxes_norm anchors {b_shape[2]!r}"
+                        )
 
     if contract_name == "golden-vectors" and target == "quantize-vector":
         inp = payload.get("input_float")

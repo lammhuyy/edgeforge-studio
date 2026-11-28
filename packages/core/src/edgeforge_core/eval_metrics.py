@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from edgeforge_core.provenance import ClassificationMetrics, EvaluationReport
+from edgeforge_core.provenance import ClassificationMetrics, DetectionMetrics, EvaluationReport
 
 
 def _normalize_zero(value: float) -> float:
@@ -100,8 +100,17 @@ def format_evaluation_summary(report: EvaluationReport) -> str:
         )
 
     src_dev = cl.source_execution_device or "cpu"
-    src_top5 = f"{cl.source_metrics.top5:.2f}%" if cl.source_metrics is not None else "n/a"
+    src_top5 = (
+        f"{cl.source_metrics.top5:.2f}%"
+        if isinstance(cl.source_metrics, ClassificationMetrics)
+        else "n/a"
+    )
     fp32_var = report.variants[0]
+    fp32_top5 = (
+        f"{fp32_var.metrics.top5:.2f}%"
+        if isinstance(fp32_var.metrics, ClassificationMetrics)
+        else "n/a"
+    )
     lines.extend(
         [
             "",
@@ -116,7 +125,7 @@ def format_evaluation_summary(report: EvaluationReport) -> str:
             + ")",
             f"- **Source FP32**: Top-1 = {cl.source_fp32_value:.2f}%, Top-5 = {src_top5}",
             f"- **TFLite FP32 (CPU)**: Top-1 = {cl.tflite_fp32_value:.2f}%, "
-            f"Top-5 = {fp32_var.metrics.top5:.2f}%",
+            f"Top-5 = {fp32_top5}",
             f"- **Conversion Drop ({cl.metric_name})**: "
             f"{cl.absolute_drop_pp:+.4f} pp ({cl.relative_drop_pct:+.2f}% relative)",
             "",
@@ -131,8 +140,17 @@ def format_evaluation_summary(report: EvaluationReport) -> str:
 
     for v in report.variants:
         mcu_str = "YES" if v.mcu_deployable else "NO"
+        if isinstance(v.metrics, ClassificationMetrics):
+            primary_str = f"{v.metrics.top1:.2f}"
+            secondary_str = f"{v.metrics.top5:.2f}"
+        elif isinstance(v.metrics, DetectionMetrics):
+            primary_str = f"{v.metrics.map50:.2f}"
+            secondary_str = "n/a"
+        else:
+            primary_str = "n/a"
+            secondary_str = "n/a"
         lines.append(
-            f"| `{v.variant}` | {v.metrics.top1:.2f} | {v.metrics.top5:.2f} | "
+            f"| `{v.variant}` | {primary_str} | {secondary_str} | "
             f"{v.quantization_loss.absolute_drop_pp:+.4f} | "
             f"{v.quantization_loss.relative_drop_pct:+.2f}% | "
             f"{format_size_human(v.file_size_bytes)} | {v.compression_ratio:.2f}x | "

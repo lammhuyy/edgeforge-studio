@@ -1,0 +1,103 @@
+{
+  "schema_version": "1.5.0",
+  "model_id": "yolov8n_320",
+  "run_id": "run_20261129T010000Z_001",
+  "stage": "quantize_int8_full",
+  "inputs": [
+    {
+      "name": "onnx",
+      "path_rel": "artifacts/yolov8n_320/run_20261129T010000Z_001/convert/yolov8n_320.onnx",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "size_bytes": 12451840
+    },
+    {
+      "name": "fp32_tflite",
+      "path_rel": "artifacts/yolov8n_320/run_20261129T010000Z_001/convert/yolov8n_320_fp32.tflite",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "size_bytes": 12300288
+    }
+  ],
+  "outputs": [
+    {
+      "name": "int8_full_tflite",
+      "path_rel": "artifacts/yolov8n_320/run_20261129T010000Z_001/quantize_int8_full/yolov8n_320_int8_full.tflite",
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "size_bytes": 3270656
+    }
+  ],
+  "tool_versions": {
+    "edgeforge_core": "0.1.0",
+    "python": "3.11.10",
+    "tensorflow": "2.18.0",
+    "onnx2tf": "1.26.3"
+  },
+  "parameters": {
+    "mode": "int8_full",
+    "opset": 12,
+    "io_type": "int8",
+    "calibration_count": 200,
+    "leak_policy": "flag",
+    "cache_hit": false
+  },
+  "seed": 42,
+  "git": {
+    "commit_sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "dirty": false
+  },
+  "timestamp_utc": "2026-11-29T01:00:12Z",
+  "duration_sec": 14.25,
+  "rerun_comparison": null,
+  "variants": [
+    {
+      "variant": "int8_full",
+      "tflite_path_rel": "artifacts/yolov8n_320/run_20261129T010000Z_001/quantize_int8_full/yolov8n_320_int8_full.tflite",
+      "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "file_size_bytes": 3270656,
+      "compression_ratio": 3.7608,
+      "mcu_deployable": true,
+      "mcu_deployable_reason": "all ops INT8",
+      "io_type": "int8",
+      "float_ops_detected": [],
+      "correlation_sanity": null
+    }
+  ],
+  "output_tensors": [
+    {
+      "tensor_name": "boxes",
+      "role": "boxes_norm",
+      "shape": [1, 4, 2100],
+      "dtype": "int8",
+      "scale": 0.00412,
+      "zero_point": -128,
+      "quant_params_valid": true,
+      "unique_quantized_values": 198,
+      "min_unique_bins_required": 2,
+      "collapsed": false,
+      "collapse_reason": null,
+      "max_abs_diff": 0.021,
+      "mean_abs_diff": 0.0045,
+      "rmse": 0.0061,
+      "pearson_r": 0.9941,
+      "all_finite": true
+    },
+    {
+      "tensor_name": "scores",
+      "role": "class_scores",
+      "shape": [1, 80, 2100],
+      "dtype": "int8",
+      "scale": 0.00391,
+      "zero_point": -128,
+      "quant_params_valid": true,
+      "unique_quantized_values": 84,
+      "min_unique_bins_required": 2,
+      "collapsed": false,
+      "collapse_reason": null,
+      "max_abs_diff": 0.032,
+      "mean_abs_diff": 0.0021,
+      "rmse": 0.0042,
+      "pearson_r": 0.9612,
+      "all_finite": true
+    }
+  ],
+  "collapse_detected": false
+}

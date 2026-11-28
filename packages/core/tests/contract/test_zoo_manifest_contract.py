@@ -226,3 +226,38 @@ def test_committed_mcu_targets_and_mobilenet_export_targets_conform(
     for target_name in curated.export.mcu_targets:
         loaded_profile, _ = load_mcu_target_by_name(target_name)
         assert loaded_profile.name == target_name
+
+
+def test_curated_yolov8n_320_manifest_conforms(
+    contracts_registry: Registry[Any],
+) -> None:
+    """Curated yolov8n_320.yaml conforms to zoo-manifest v1.4.0, AGPL-3.0, and MCU targets."""
+    yolo_path = PACKAGE_ROOT / "zoo" / "models" / "yolov8n_320.yaml"
+    raw_yolo = yaml.safe_load(yolo_path.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        raw_yolo,
+        "zoo-manifest/schemas/model-manifest.schema.json",
+        contracts_registry,
+    )
+    m_yolo = load_zoo_manifest(yolo_path)
+    assert m_yolo.id == "yolov8n_320"
+    assert m_yolo.task == "detection"
+    assert m_yolo.source.license == "AGPL-3.0"
+    assert m_yolo.source.weights.committed_to_repo is False
+    assert m_yolo.input.shape == [1, 320, 320, 3]
+    assert m_yolo.preprocess.resize_mode == "letterbox"
+    assert m_yolo.output.kind == "yolo_split_norm"
+    assert m_yolo.output.num_classes == 80
+    assert len(m_yolo.output.labels) == 80
+    assert m_yolo.output.tensors is not None
+    assert [t.role for t in m_yolo.output.tensors] == ["boxes_norm", "class_scores"]
+    assert m_yolo.export.opset == 12
+    assert set(m_yolo.export.mcu_targets) == {
+        "cortex_m4_64k",
+        "cortex_m33_256k",
+        "cortex_m7_512k",
+        "at32f435zmt7",
+    }
+    for target_name in m_yolo.export.mcu_targets:
+        loaded_profile, _ = load_mcu_target_by_name(target_name)
+        assert loaded_profile.name == target_name

@@ -1,0 +1,57 @@
+schema_version: "1.4.0"
+id: yolov8n_invalid_tensors
+display_name: Invalid YOLOv8n Split Head Fixture
+task: detection
+source:
+  framework: pytorch
+  entrypoint: edgeforge_core.zoo.entrypoints:yolov8n_320
+  weights:
+    location: cache/weights/yolov8n.pt
+    location_type: local_path
+    sha256: null
+    committed_to_repo: false
+  license: AGPL-3.0
+input:
+  shape: [1, 320, 320, 3]
+  dtype: float32
+  layout_source: NCHW
+preprocess:
+  resize_mode: letterbox
+  keep_aspect: true
+  color_order: RGB
+  mean: [0.0, 0.0, 0.0]
+  std: [1.0, 1.0, 1.0]
+  scale: 0.00392156862745098
+output:
+  kind: yolo_split_norm
+  num_classes: 80
+  labels:
+    - person
+  tensors:
+    - name: boxes
+      role: invalid_role
+      shape: [1, 4, 2100]
+datasets:
+  calibration:
+    path: /var/lib/edgeforge/datasets/coco2017_subset
+    split: train
+    count: 200
+    seed: 42
+  evaluation:
+    path: /var/lib/edgeforge/datasets/coco2017_subset
+    split: val
+    count: 500
+    seed: 42
+metrics:
+  - mAP@50
+quantization:
+  default_modes:
+    - fp32
+    - fp16
+    - int8_full
+  io_type: int8
+  min_unique_bins: 1
+export:
+  opset: 12
+  mcu_targets:
+    - cortex_m4_64k

@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from edgeforge_core.errors import EdgeForgeConvertError, build_stage_failure_error
 from edgeforge_core.provenance import (
@@ -78,14 +87,73 @@ class PreprocessSpec(BaseModel):
         return value
 
 
+OutputTensorRole = Literal["boxes_norm", "class_scores", "logits", "probabilities"]
+
+
+class OutputTensorSpec(BaseModel):
+    """Named output tensor descriptor for multi-output models such as split detection heads."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    role: OutputTensorRole
+    shape: list[int] = Field(min_length=2)
+    value_range: list[float] | None = Field(default=None, min_length=2, max_length=2)
+
+    @field_validator("shape")
+    @classmethod
+    def _validate_positive_tensor_dims(cls, value: list[int]) -> list[int]:
+        if any(dim < 1 for dim in value):
+            raise ValueError("output.tensors[].shape dimensions must all be integers >= 1")
+        return value
+
+    @field_validator("value_range")
+    @classmethod
+    def _validate_value_range(cls, value: list[float] | None) -> list[float] | None:
+        if value is None:
+            return None
+        import math
+
+        if any(not math.isfinite(v) for v in value):
+            raise ValueError("output.tensors[].value_range values must be finite")
+        if value[0] > value[1]:
+            raise ValueError("output.tensors[].value_range[0] must be <= value_range[1]")
+        return value
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if data.get("value_range") is None:
+            data.pop("value_range", None)
+        return data
+
+
+class DetectionPostprocessSpec(BaseModel):
+    """Detection postprocessing defaults declared in the zoo manifest."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    box_format: Literal["cxcywh_norm", "xyxy_norm"] = "cxcywh_norm"
+    conf_threshold: float = Field(default=0.25, ge=0.0, le=1.0, allow_inf_nan=False)
+    eval_conf_threshold: float = Field(default=0.001, ge=0.0, le=1.0, allow_inf_nan=False)
+    iou_threshold: float = Field(default=0.45, ge=0.0, le=1.0, allow_inf_nan=False)
+    eval_iou_threshold: float = Field(default=0.65, ge=0.0, le=1.0, allow_inf_nan=False)
+    max_detections: int = Field(default=300, ge=1)
+
+
 class OutputSpec(BaseModel):
     """Model output head specification."""
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: Literal["logits", "probabilities", "yolo_raw"]
+    kind: Literal["logits", "probabilities", "yolo_raw", "yolo_split_norm"]
     num_classes: int = Field(ge=1)
     labels: list[str] = Field(min_length=1)
+    tensors: list[OutputTensorSpec] | None = Field(default=None, min_length=1)
+    postprocess: DetectionPostprocessSpec | None = None
 
     @field_validator("labels")
     @classmethod
@@ -93,6 +161,35 @@ class OutputSpec(BaseModel):
         if any(not label for label in value):
             raise ValueError("output.labels entries must be non-empty strings")
         return value
+
+    @model_validator(mode="after")
+    def _validate_split_head_tensors(self) -> OutputSpec:
+        if self.tensors is not None:
+            names = [item.name for item in self.tensors]
+            if len(set(names)) != len(names):
+                raise ValueError("output.tensors names must be unique")
+        if self.kind == "yolo_split_norm":
+            if not self.tensors:
+                raise ValueError("output.tensors is required when output.kind is 'yolo_split_norm'")
+            roles = {item.role for item in self.tensors}
+            missing = sorted({"boxes_norm", "class_scores"} - roles)
+            if missing:
+                raise ValueError(
+                    "output.kind='yolo_split_norm' requires output.tensors roles "
+                    f"'boxes_norm' and 'class_scores' (missing: {', '.join(missing)})"
+                )
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        for key in ("tensors", "postprocess"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class DatasetSplit(BaseModel):
@@ -139,6 +236,7 @@ class QuantizationSpec(BaseModel):
     io_type: Literal["int8", "uint8", "float32"]
     leak_policy: LeakPolicy = "flag"
     correlation_min: float = Field(default=0.90, ge=-1.0, le=1.0, allow_inf_nan=False)
+    min_unique_bins: int = Field(default=2, ge=2)
 
     @field_validator("default_modes")
     @classmethod
@@ -214,6 +312,10 @@ class ZooModelManifest(BaseModel):
             raise ValueError(
                 f"preprocess.std length ({len(self.preprocess.std)}) "
                 f"must be 1 or match input channels ({channels})"
+            )
+        if self.output.kind == "yolo_split_norm" and "mAP@50" not in self.metrics:
+            raise ValueError(
+                "metrics must include 'mAP@50' when output.kind is 'yolo_split_norm'"
             )
         return self
 

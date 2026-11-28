@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,10 @@ from edgeforge_core.tflite_flatbuffer import (
     FlatBufferTensorSpec,
     build_minimal_tflite_flatbuffer,
     inspect_tflite_flatbuffer,
+)
+from tests.fixtures.tflite_graphs import (
+    build_unsupported_builtin_op_bytes,
+    build_zero_op_passthrough_bytes,
 )
 
 
@@ -327,3 +332,101 @@ def test_arm_none_eabi_gcc_compiles_model_data_for_cortex_m4(tmp_path: Path) -> 
     )
     assert res.returncode == 0, f"arm-none-eabi-gcc failed: {res.stderr}"
     assert obj_path.is_file()
+
+
+@pytest.mark.parametrize(
+    ("case_name", "raw_bytes_fn"),
+    [
+        ("zero_op_passthrough", build_zero_op_passthrough_bytes),
+        ("all_unsupported", build_unsupported_builtin_op_bytes),
+    ],
+)
+def test_host_gxx_compiles_zero_supported_op_resolver_header(
+    tmp_path: Path,
+    case_name: str,
+    raw_bytes_fn: Callable[[], bytes],
+) -> None:
+    """Zero-op and all-unsupported models generate valid MicroMutableOpResolver<1> headers."""
+    gxx = shutil.which("g++")
+    assert gxx is not None, "Host g++ compiler must be installed"
+
+    tflite_path = tmp_path / f"{case_name}.tflite"
+    tflite_path.write_bytes(raw_bytes_fn())
+    inspection = inspect_tflite_flatbuffer(tflite_path)
+    arena = estimate_tensor_arena(inspection)
+    catalog, catalog_sha256 = load_tflm_ops_catalog(discover_default_catalog_path())
+    compat = analyze_model_compatibility(
+        inspection, catalog=catalog, catalog_sha256=catalog_sha256, variant="int8_full"
+    )
+    profile = build_profile_report(
+        inspection=inspection,
+        arena=arena,
+        model_id="mobilenetv2_035_96",
+        run_id=f"run_{case_name}",
+        variant="int8_full",
+        compatibility=compat,
+    )
+    manifest, _ = load_zoo_model_by_id("mobilenetv2_035_96")
+    metadata = build_model_metadata(
+        inspection=inspection,
+        profile=profile,
+        manifest=manifest,
+        catalog=catalog,
+        generated_at_utc="2026-11-27T16:00:00Z",
+        tool_version="0.1.0",
+    )
+
+    (tmp_path / "model_ops_resolver.h").write_text(
+        render_ops_resolver_h(metadata), encoding="utf-8"
+    )
+    mock_dir = tmp_path / "mock_tflm" / "tensorflow" / "lite" / "micro"
+    mock_dir.mkdir(parents=True, exist_ok=True)
+    (mock_dir / "micro_mutable_op_resolver.h").write_text(
+        """
+#ifndef MOCK_TFLM_MICRO_MUTABLE_OP_RESOLVER_H_
+#define MOCK_TFLM_MICRO_MUTABLE_OP_RESOLVER_H_
+enum TfLiteStatus { kTfLiteOk = 0, kTfLiteError = 1 };
+namespace tflite {
+template <unsigned int tOpCount>
+class MicroMutableOpResolver {
+ public:
+  static constexpr unsigned int kOpCount = tOpCount;
+};
+}  // namespace tflite
+#endif
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    test_cc = tmp_path / f"test_{case_name}.cc"
+    test_cc.write_text(
+        """
+#include "model_ops_resolver.h"
+int main() {
+    edgeforge::ModelOpResolver resolver;
+    static_assert(edgeforge::ModelOpResolver::kOpCount == 1u, "Expected safe floor capacity 1");
+    return edgeforge::RegisterModelOps(resolver) == kTfLiteOk ? 0 : 1;
+}
+""".lstrip(),
+        encoding="utf-8",
+    )
+
+    res = subprocess.run(  # noqa: S603 - explicit executable + argument list
+        [
+            gxx,
+            "-std=c++17",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            f"-I{tmp_path}",
+            f"-I{tmp_path / 'mock_tflm'}",
+            str(test_cc),
+            "-o",
+            str(tmp_path / f"test_{case_name}"),
+        ],
+        shell=False,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res.returncode == 0, f"Resolver compile failed for {case_name}: {res.stderr}"

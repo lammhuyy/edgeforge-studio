@@ -34,6 +34,8 @@ def run_stage(
     *,
     run_id: str | None = None,
     modes: list[str] | None = None,
+    mode: str | None = None,
+    out_path: Path | None = None,
     targets: list[str] | None = None,
     seed: int = 42,
     force: bool = False,

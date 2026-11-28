@@ -202,3 +202,15 @@ Task: "T016 [P] [US2] Write g++ & optional @arm_compile tests in tests/unit/test
 1. Add Phase 5 (US3: `UNSUPPORTED`-op `NOT MCU-READY` export safety) → validate independently.
 2. Add Phase 6 (US4: `core-facade`, `--json`, CAS resumability, atomic fault injection) → validate independently.
 3. Run Phase 7 (full `mypy --strict`, `ruff`, `pytest`, and `quickstart.md` validation).
+
+---
+
+## Phase 8: Convergence
+
+- [X] T032 CRITICAL: Fix the 3 `mypy --strict` `[no-any-return]` errors in `src/edgeforge_core/preprocess.py` (lines 103, 117, 197) so `mypy src tests` passes with zero errors per Constitution Core IX (contradicts)
+- [X] T033 CRITICAL: Enforce atomic all-or-nothing export persistence in `src/edgeforge_core/export_bundle.py` (`write_export_bundle`) and `src/edgeforge_core/stages/export.py` (`_try_restore_cached_export`, `run_export_stage`) so store/CAS writes complete cleanly before writing `--out`, mid-write failures leave zero partial artifacts in `bundle_dir` or `--out`, and add `bundle_dir`/CAS fault-injection tests in `tests/integration/test_export_stage.py` per Constitution Core VII (contradicts)
+- [X] T034 Validate `profile.json` provenance (`model_sha256`, `model_id`, `run_id`, and `tflm_ops_list_version` against the verified `.tflite` binary and loaded TFLM catalog) in `src/edgeforge_core/stages/export.py`, ensure missing `resolver_method` on any operator cannot produce `mcu_ready=True` in `src/edgeforge_core/export_metadata.py`, and add stale-profile and catalog-mismatch tests in `tests/integration/test_export_stage.py` per US2/AC4 (missing)
+- [X] T035 Enforce that `ModelMetadataReport._validate_invariants` in `src/edgeforge_core/export_metadata.py` rejects `mcu_ready=True` when any operator has `classification in {"UNSUPPORTED", "UNKNOWN"}` and add a unit test in `tests/unit/test_export_metadata.py` per data-model: ModelMetadataReport invariant 1 (partial)
+- [X] T036 Define `kInputElementCount` (computed from primary input shape or `input->bytes`) and guard zero-byte `kTensorArenaSize` in `src/edgeforge_core/export_codegen.py` (`_render_input_prep_snippet`, `render_readme_integration_md`) so `README_integration.md` snippets are directly copy-pasteable, with unit assertions in `tests/unit/test_export_metadata.py` per FR-006 (partial)
+- [X] T037 Add an explanatory comment when flooring `MicroMutableOpResolver<1>` for zero supported operators in `render_ops_resolver_h` (`src/edgeforge_core/export_codegen.py`) and add tests covering zero-op/all-unsupported resolver compilation, multi-I/O per-channel tensors, empty `labels=[]`, and `--mode fp32` export in `tests/unit/test_export_metadata.py` and `tests/integration/test_export_stage.py` per spec: Edge Cases (partial)
+- [X] T038 Add valid `NOT MCU-READY` and structured-error `cli-export` fixtures under `../../contracts/core-facade/fixtures/valid/` and document `mode` and `out_path` on `run_stage` in `../../contracts/core-facade/CONTRACT.md` in a dedicated `contracts/` commit per plan: contract-traceability.md (partial)

@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+from referencing import Registry
 
 from edgeforge_core.arena_estimator import estimate_tensor_arena
 from edgeforge_core.export_codegen import (
@@ -10,7 +15,11 @@ from edgeforge_core.export_codegen import (
     render_ops_resolver_h,
     render_readme_integration_md,
 )
-from edgeforge_core.export_metadata import build_model_metadata, evaluate_mcu_readiness
+from edgeforge_core.export_metadata import (
+    ModelMetadataReport,
+    build_model_metadata,
+    evaluate_mcu_readiness,
+)
 from edgeforge_core.manifest import load_zoo_model_by_id
 from edgeforge_core.mcu_targets import load_mcu_target_by_name
 from edgeforge_core.ops_compat import (
@@ -26,6 +35,7 @@ from edgeforge_core.tflite_flatbuffer import (
     inspect_tflite_flatbuffer,
 )
 from edgeforge_core.verdict import evaluate_targets
+from tests.conftest import validate_against_contract_schema
 from tests.fixtures.tflite_graphs import (
     build_cmsis_nn_optimized_int8_bytes,
     build_custom_op_bytes,
@@ -34,6 +44,7 @@ from tests.fixtures.tflite_graphs import (
     build_tensor_64bit_bytes,
     build_unknown_opcode_bytes,
     build_unsupported_builtin_op_bytes,
+    build_zero_op_passthrough_bytes,
 )
 
 
@@ -245,6 +256,7 @@ def test_ops_resolver_header_and_readme_for_quantized_and_fp32_models(tmp_path: 
     assert "MCU-READY" in readme_q
     assert "0.007843137718737125" in readme_q
     assert "-1" in readme_q
+    assert "constexpr size_t kInputElementCount = 768u;" in readme_q
     assert "kTensorArenaSize" in readme_q
     assert "estimate" in readme_q.lower()
     assert "model_data.h" in readme_q
@@ -278,6 +290,7 @@ def test_ops_resolver_header_and_readme_for_quantized_and_fp32_models(tmp_path: 
     readme_f = render_readme_integration_md(f_meta)
     assert "float" in readme_f.lower()
     assert "input->data.f" in readme_f
+    assert "constexpr size_t kInputElementCount = 192u;" in readme_f
 
 
 def _build_profile_from_bytes(
@@ -410,3 +423,281 @@ def test_evaluate_mcu_readiness_covers_all_blocking_and_ready_cases(tmp_path: Pa
     assert any("supported by TFLite Micro" in msg and "cortex_m7_512k" in msg for msg in reasons7)
     assert "WARNING: NOT MCU-READY" not in res_h7
     assert "WARNING: NOT MCU-READY" not in readme7
+
+
+def test_model_metadata_rejects_unknown_op_marked_mcu_ready(tmp_path: Path) -> None:
+    """ModelMetadataReport invariant rejects mcu_ready=True when any op is UNKNOWN."""
+    catalog, catalog_sha256 = load_tflm_ops_catalog(discover_default_catalog_path())
+    manifest, _ = load_zoo_model_by_id("mobilenetv2_035_96")
+    tflite_path = _build_fp32_fixture(tmp_path)
+    insp = inspect_tflite_flatbuffer(tflite_path)
+    arena = estimate_tensor_arena(insp)
+    compat = analyze_model_compatibility(
+        insp, catalog=catalog, catalog_sha256=catalog_sha256, variant="fp32"
+    )
+    prof = build_profile_report(
+        inspection=insp,
+        arena=arena,
+        model_id="mobilenetv2_035_96",
+        run_id="run_unknown_inv",
+        variant="fp32",
+        compatibility=compat,
+    )
+    meta = build_model_metadata(
+        inspection=insp,
+        profile=prof,
+        manifest=manifest,
+        catalog=catalog,
+        generated_at_utc="2026-11-27T16:00:00Z",
+        tool_version="0.1.0",
+    )
+    payload = meta.model_dump(mode="json")
+    payload["operators"][0]["classification"] = "UNKNOWN"
+    payload["mcu_ready"] = True
+    payload["mcu_ready_status"] = "MCU-READY"
+    with pytest.raises(ValidationError, match="UNKNOWN"):
+        ModelMetadataReport.model_validate(payload)
+
+
+def test_missing_resolver_method_and_sha_mismatch_enforced(tmp_path: Path) -> None:
+    """Missing catalog resolver_method marks NOT MCU-READY; SHA mismatch raises ValueError."""
+    catalog, catalog_sha256 = load_tflm_ops_catalog(discover_default_catalog_path())
+    manifest, _ = load_zoo_model_by_id("mobilenetv2_035_96")
+    tflite_path = _build_fp32_fixture(tmp_path)
+    insp = inspect_tflite_flatbuffer(tflite_path)
+    arena = estimate_tensor_arena(insp)
+    compat = analyze_model_compatibility(
+        insp, catalog=catalog, catalog_sha256=catalog_sha256, variant="fp32"
+    )
+    prof = build_profile_report(
+        inspection=insp,
+        arena=arena,
+        model_id="mobilenetv2_035_96",
+        run_id="run_cat_gap",
+        variant="fp32",
+        compatibility=compat,
+    )
+
+    pruned_ops = {k: v for k, v in catalog.tflm_supported_ops.items() if k != "RELU"}
+    pruned_catalog = catalog.model_copy(update={"tflm_supported_ops": pruned_ops})
+    ready, status, reasons = evaluate_mcu_readiness(
+        profile=prof,
+        inspection=insp,
+        catalog=pruned_catalog,
+    )
+    assert ready is False
+    assert status == "NOT MCU-READY"
+    assert any("resolver method" in reason for reason in reasons)
+
+    pruned_meta = build_model_metadata(
+        inspection=insp,
+        profile=prof,
+        manifest=manifest,
+        catalog=pruned_catalog,
+        generated_at_utc="2026-11-27T16:00:00Z",
+        tool_version="0.1.0",
+    )
+    assert pruned_meta.mcu_ready is False
+    assert pruned_meta.mcu_ready_status == "NOT MCU-READY"
+
+    mismatched_insp = insp.model_copy(update={"model_sha256": "0" * 64})
+    with pytest.raises(ValueError, match="model_sha256"):
+        build_model_metadata(
+            inspection=mismatched_insp,
+            profile=prof,
+            manifest=manifest,
+            catalog=catalog,
+            generated_at_utc="2026-11-27T16:00:00Z",
+            tool_version="0.1.0",
+        )
+
+
+def test_readme_dynamic_shape_and_zero_arena_floor(tmp_path: Path) -> None:
+    """README defines dynamic kInputElementCount from input->bytes and floors zero-byte arena."""
+    catalog, catalog_sha256 = load_tflm_ops_catalog(discover_default_catalog_path())
+    manifest, _ = load_zoo_model_by_id("mobilenetv2_035_96")
+
+    dyn_int8_raw = build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="dyn_in",
+                shape=[-1, 8, 8, 3],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+            ),
+            FlatBufferTensorSpec(
+                name="dyn_out",
+                shape=[-1, 8, 8, 3],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+            ),
+        ],
+        operators=[FlatBufferOperatorSpec(opcode_name="RELU", inputs=[0], outputs=[1])],
+        subgraph_inputs=[0],
+        subgraph_outputs=[1],
+        description="dyn_int8_readme",
+    )
+    dyn_path = tmp_path / "dyn_int8.tflite"
+    dyn_path.write_bytes(dyn_int8_raw)
+    dyn_insp = inspect_tflite_flatbuffer(dyn_path)
+    dyn_arena = estimate_tensor_arena(dyn_insp)
+    dyn_compat = analyze_model_compatibility(
+        dyn_insp, catalog=catalog, catalog_sha256=catalog_sha256, variant="int8_full"
+    )
+    dyn_prof = build_profile_report(
+        inspection=dyn_insp,
+        arena=dyn_arena,
+        model_id="mobilenetv2_035_96",
+        run_id="run_dyn_readme",
+        variant="int8_full",
+        compatibility=dyn_compat,
+    )
+    dyn_meta = build_model_metadata(
+        inspection=dyn_insp,
+        profile=dyn_prof,
+        manifest=manifest,
+        catalog=catalog,
+        generated_at_utc="2026-11-27T16:00:00Z",
+        tool_version="0.1.0",
+    )
+    readme_dyn = render_readme_integration_md(dyn_meta)
+    assert "const size_t kInputElementCount = input->bytes / sizeof(int8_t);" in readme_dyn
+
+    zero_arena_meta = dyn_meta.model_copy(
+        update={
+            "arena_estimates": dyn_meta.arena_estimates.model_copy(
+                update={"lower_bound_bytes": 0, "planned_estimate_bytes": 0}
+            )
+        }
+    )
+    readme_zero = render_readme_integration_md(zero_arena_meta)
+    assert "constexpr size_t kTensorArenaSize = 16;" in readme_zero
+    assert "uint8_t tensor_arena[0];" not in readme_zero
+    assert "| Tensor Arena (Planned Estimate) | 0 |" in readme_zero
+
+
+def test_zero_op_multi_io_per_channel_and_empty_labels_edge_cases(
+    tmp_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Zero-op resolver, multi-I/O per-channel tensors, and empty labels validate cleanly."""
+    catalog, catalog_sha256 = load_tflm_ops_catalog(discover_default_catalog_path())
+    manifest, _ = load_zoo_model_by_id("mobilenetv2_035_96")
+
+    # 1) Zero-op pass-through resolver header comment
+    zero_path = tmp_path / "zero_op.tflite"
+    zero_path.write_bytes(build_zero_op_passthrough_bytes())
+    z_insp = inspect_tflite_flatbuffer(zero_path)
+    z_arena = estimate_tensor_arena(z_insp)
+    z_compat = analyze_model_compatibility(
+        z_insp, catalog=catalog, catalog_sha256=catalog_sha256, variant="int8_full"
+    )
+    z_prof = build_profile_report(
+        inspection=z_insp,
+        arena=z_arena,
+        model_id="mobilenetv2_035_96",
+        run_id="run_zero_op",
+        variant="int8_full",
+        compatibility=z_compat,
+    )
+    z_meta = build_model_metadata(
+        inspection=z_insp,
+        profile=z_prof,
+        manifest=manifest,
+        catalog=catalog,
+        generated_at_utc="2026-11-27T16:00:00Z",
+        tool_version="0.1.0",
+    )
+    resolver_h = render_ops_resolver_h(z_meta)
+    assert "MicroMutableOpResolver<1>" in resolver_h
+    assert "floored to 1" in resolver_h
+    validate_against_contract_schema(
+        z_meta.model_dump(mode="json"),
+        "model-metadata/schemas/model-metadata.schema.json",
+        contracts_registry,
+    )
+
+    # 2) Multi-input / multi-output with per-channel quantization and empty labels=[]
+    multi_raw = build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="in_a",
+                shape=[1, 4, 4, 3],
+                dtype="INT8",
+                scales=[0.01, 0.02, 0.03],
+                zero_points=[-1, 0, 1],
+                quantized_dimension=3,
+            ),
+            FlatBufferTensorSpec(
+                name="in_b",
+                shape=[1, 4, 4, 3],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+            ),
+            FlatBufferTensorSpec(
+                name="out_sum",
+                shape=[1, 4, 4, 3],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+            ),
+            FlatBufferTensorSpec(
+                name="out_relu",
+                shape=[1, 4, 4, 3],
+                dtype="INT8",
+                scales=[0.05],
+                zero_points=[0],
+            ),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(opcode_name="ADD", inputs=[0, 1], outputs=[2]),
+            FlatBufferOperatorSpec(opcode_name="RELU", inputs=[2], outputs=[3]),
+        ],
+        subgraph_inputs=[0, 1],
+        subgraph_outputs=[2, 3],
+        description="multi_io_per_channel",
+    )
+    multi_path = tmp_path / "multi_io.tflite"
+    multi_path.write_bytes(multi_raw)
+    m_insp = inspect_tflite_flatbuffer(multi_path)
+    m_arena = estimate_tensor_arena(m_insp)
+    m_compat = analyze_model_compatibility(
+        m_insp, catalog=catalog, catalog_sha256=catalog_sha256, variant="int8_full"
+    )
+    m_prof = build_profile_report(
+        inspection=m_insp,
+        arena=m_arena,
+        model_id="mobilenetv2_035_96",
+        run_id="run_multi_io",
+        variant="int8_full",
+        compatibility=m_compat,
+    )
+    empty_labels_manifest = manifest.model_copy(
+        update={"output": manifest.output.model_copy(update={"labels": []})}
+    )
+    m_meta = build_model_metadata(
+        inspection=m_insp,
+        profile=m_prof,
+        manifest=empty_labels_manifest,
+        catalog=catalog,
+        generated_at_utc="2026-11-27T16:00:00Z",
+        tool_version="0.1.0",
+    )
+    assert [t.name for t in m_meta.inputs] == ["in_a", "in_b"]
+    assert [t.name for t in m_meta.outputs] == ["out_sum", "out_relu"]
+    assert m_meta.inputs[0].per_channel is True
+    assert m_meta.inputs[0].scale == pytest.approx([0.01, 0.02, 0.03], rel=1e-6)
+    assert m_meta.inputs[0].zero_point == [-1, 0, 1]
+    assert m_meta.labels == []
+    validate_against_contract_schema(
+        m_meta.model_dump(mode="json"),
+        "model-metadata/schemas/model-metadata.schema.json",
+        contracts_registry,
+    )
+    readme_multi = render_readme_integration_md(m_meta)
+    assert m_meta.inputs[0].scale is not None
+    assert str(m_meta.inputs[0].scale[0]) in readme_multi
+    assert "-1" in readme_multi

@@ -214,9 +214,11 @@ class ModelMetadataReport(BaseModel):
 
     @model_validator(mode="after")
     def _validate_invariants(self) -> ModelMetadataReport:
-        has_unsupported = any(op.classification == "UNSUPPORTED" for op in self.operators)
+        has_unsupported = any(
+            op.classification in ("UNSUPPORTED", "UNKNOWN") for op in self.operators
+        )
         if has_unsupported and self.mcu_ready:
-            raise ValueError("mcu_ready must be False when any operator is UNSUPPORTED")
+            raise ValueError("mcu_ready must be False when any operator is UNSUPPORTED or UNKNOWN")
         if not self.mcu_ready and not self.mcu_ready_reasons:
             raise ValueError("mcu_ready_reasons must be non-empty when mcu_ready is False")
         if self.mcu_ready_status is not None:
@@ -292,6 +294,7 @@ def evaluate_mcu_readiness(
     *,
     profile: ProfileReport,
     inspection: TfliteModelInspection,
+    catalog: TflmOpsCatalog | None = None,
 ) -> tuple[bool, McuReadyStatus, list[str]]:
     """Determine MCU-READY vs NOT MCU-READY status and explicit reasons."""
     reasons: list[str] = []
@@ -307,6 +310,13 @@ def evaluate_mcu_readiness(
                 f"Operator #{op.index} {op_label} is {op.classification} in TFLite Micro"
                 f"{hint_suffix}."
             )
+        elif catalog is not None:
+            cat_entry = catalog.tflm_supported_ops.get(op.builtin_code)
+            if cat_entry is None or not cat_entry.resolver_method:
+                reasons.append(
+                    f"Operator #{op.index} {op.builtin_code} has no TFLite Micro resolver "
+                    f"method in catalog {catalog.tflm_version}."
+                )
 
     subgraph_tensors = inspection.primary_subgraph_tensors or inspection.tensors
     dynamic_names = [
@@ -364,6 +374,11 @@ def build_model_metadata(
     """Assemble contract-valid ModelMetadataReport from FlatBuffer inspection and ProfileReport."""
     if profile.variant == "unknown":
         raise ValueError("Cannot build model_metadata.json for variant 'unknown'")
+    if inspection.model_sha256 and profile.model_sha256 != inspection.model_sha256:
+        raise ValueError(
+            "Profile model_sha256 does not match inspected .tflite binary "
+            f"({profile.model_sha256[:12]} != {inspection.model_sha256[:12]})"
+        )
     variant: VariantName = profile.variant
 
     inputs = extract_io_tensors(inspection.inputs)
@@ -396,6 +411,7 @@ def build_model_metadata(
     mcu_ready, mcu_ready_status, mcu_ready_reasons = evaluate_mcu_readiness(
         profile=profile,
         inspection=inspection,
+        catalog=catalog,
     )
 
     return ModelMetadataReport(

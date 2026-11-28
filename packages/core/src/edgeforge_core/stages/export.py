@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
+import shutil
+import tempfile
 import time
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -261,6 +265,7 @@ def _load_profile_for_variant(
     model_id: str,
     run_id: str,
     mode: VariantName,
+    expected_model_sha256: str,
 ) -> tuple[ProfileReport, Path, str | None]:
     profile_dir = artifacts_root / model_id / run_id / "profile"
     variant_path = profile_dir / mode / "profile.json"
@@ -291,16 +296,34 @@ def _load_profile_for_variant(
             )
         ) from exc
 
-    if report.variant != mode:
+    if report.model_id != model_id or report.run_id != run_id or report.variant != mode:
         raise EdgeForgeConvertError(
             build_stage_failure_error(
                 stage="export",
                 message=(
-                    f"Profile report at {target_path.name} is for variant {report.variant!r}, "
-                    f"expected {mode!r}."
+                    f"Profile report at {target_path.name} identifies "
+                    f"{report.model_id}/{report.run_id}/{report.variant}, "
+                    f"expected {model_id}/{run_id}/{mode}."
                 ),
                 remediation=(
-                    f"Run `edgeforge profile {model_id} --run {run_id} --variant {mode}` first."
+                    f"Re-run `edgeforge profile {model_id} --run {run_id} "
+                    f"--variant {mode} --force`."
+                ),
+            )
+        )
+
+    if report.model_sha256 != expected_model_sha256:
+        raise EdgeForgeConvertError(
+            build_stage_failure_error(
+                stage="export",
+                message=(
+                    f"Stale profile.json for {model_id}/{run_id}/{mode}: profile model_sha256 "
+                    f"({report.model_sha256[:12]}) does not match .tflite artifact "
+                    f"({expected_model_sha256[:12]})."
+                ),
+                remediation=(
+                    f"Re-run `edgeforge profile {model_id} --run {run_id} "
+                    f"--variant {mode} --force` so profile.json matches the current .tflite."
                 ),
             )
         )
@@ -366,23 +389,84 @@ def _try_restore_cached_export(
 
     zip_blob = store.cas_blob_path(shas["bundle.zip"])
     resolved_out = out_zip_path.resolve()
-    store_zip_dest = (bundle_dir / "bundle.zip").resolve()
-    if resolved_out != store_zip_dest:
-        if resolved_out.is_dir():
-            raise IsADirectoryError(f"Output path points to a directory: {resolved_out}")
-        atomic_copy_file(zip_blob, resolved_out)
+    resolved_bundle_dir = bundle_dir.resolve()
+    store_zip_dest = (resolved_bundle_dir / "bundle.zip").resolve()
+    if resolved_out.is_dir():
+        raise IsADirectoryError(f"Output path points to a directory: {resolved_out}")
 
-    bundle_dir.mkdir(parents=True, exist_ok=True)
-    written_paths: dict[str, Path] = {}
-    output_digests: list[ArtifactDigest] = []
-    for name in sorted(required_names):
-        dest = bundle_dir / name
-        digest = store.restore_cas_output(shas[name], name, dest)
-        written_paths[name] = dest
-        output_digests.append(digest)
+    resolved_bundle_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging_dir = Path(
+        tempfile.mkdtemp(
+            prefix=f".{resolved_bundle_dir.name}.staging.",
+            dir=str(resolved_bundle_dir.parent),
+        )
+    )
+    backup_dir: Path | None = None
+    out_tmp: Path | None = None
+    promoted_bundle = False
+    try:
+        output_digests: list[ArtifactDigest] = []
+        for name in sorted(required_names):
+            staged_dest = staging_dir / name
+            blob_path = store.cas_blob_path(shas[name])
+            atomic_copy_file(blob_path, staged_dest)
+            final_dest = resolved_bundle_dir / name
+            output_digests.append(
+                ArtifactDigest(
+                    name=name,
+                    path_rel=store.relative_path(final_dest),
+                    sha256=shas[name],
+                    size_bytes=staged_dest.stat().st_size,
+                )
+            )
 
-    zip_size = written_paths["bundle.zip"].stat().st_size
-    return output_digests, metadata, shas["bundle.zip"], zip_size, written_paths
+        if resolved_out != store_zip_dest:
+            resolved_out.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(
+                prefix=f".{resolved_out.name}.",
+                suffix=".tmp",
+                dir=str(resolved_out.parent),
+            )
+            out_tmp = Path(tmp_name)
+            with os.fdopen(fd, "wb") as dst_fh, zip_blob.open("rb") as src_fh:
+                shutil.copyfileobj(src_fh, dst_fh, length=65536)
+                dst_fh.flush()
+                os.fsync(dst_fh.fileno())
+
+        if resolved_bundle_dir.exists():
+            backup_candidate = (
+                resolved_bundle_dir.parent
+                / f".{resolved_bundle_dir.name}.bak.{uuid.uuid4().hex[:8]}"
+            )
+            os.replace(resolved_bundle_dir, backup_candidate)
+            backup_dir = backup_candidate
+
+        os.replace(staging_dir, resolved_bundle_dir)
+        promoted_bundle = True
+
+        if out_tmp is not None:
+            os.replace(out_tmp, resolved_out)
+            out_tmp = None
+
+        if backup_dir is not None and backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+
+        written_paths = {name: resolved_bundle_dir / name for name in sorted(required_names)}
+        zip_size = written_paths["bundle.zip"].stat().st_size
+        return output_digests, metadata, shas["bundle.zip"], zip_size, written_paths
+    except BaseException:
+        if out_tmp is not None and out_tmp.exists():
+            out_tmp.unlink(missing_ok=True)
+        if promoted_bundle:
+            if resolved_bundle_dir.exists():
+                shutil.rmtree(resolved_bundle_dir, ignore_errors=True)
+            if backup_dir is not None and backup_dir.exists():
+                os.replace(backup_dir, resolved_bundle_dir)
+        elif backup_dir is not None and backup_dir.exists() and not resolved_bundle_dir.exists():
+            os.replace(backup_dir, resolved_bundle_dir)
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
 
 
 def run_export_stage(
@@ -459,6 +543,7 @@ def run_export_stage(
             model_id=manifest.id,
             run_id=run_id,
             mode=resolved_mode,
+            expected_model_sha256=tflite_digest.sha256,
         )
         generated_at_utc = prof_ts or source_ts or utc_now_iso()
 
@@ -468,6 +553,23 @@ def run_export_stage(
             else discover_default_catalog_path()
         )
         catalog, catalog_sha256 = load_tflm_ops_catalog(resolved_catalog_path)
+        if (
+            profile.tflm_ops_list_version != "not_evaluated"
+            and profile.tflm_ops_list_version != catalog.tflm_version
+        ):
+            raise EdgeForgeConvertError(
+                build_stage_failure_error(
+                    stage="export",
+                    message=(
+                        f"Profile TFLM catalog version {profile.tflm_ops_list_version!r} does "
+                        f"not match export catalog version {catalog.tflm_version!r}."
+                    ),
+                    remediation=(
+                        f"Pass matching `--ops-catalog` or re-run `edgeforge profile "
+                        f"{manifest.id} --run {run_id} --variant {resolved_mode} --force`."
+                    ),
+                )
+            )
         tool_versions = _build_export_tool_versions(lock, catalog.tflm_version)
 
         profile_digest = ArtifactDigest(
@@ -628,25 +730,29 @@ def run_export_stage(
             readme_integration_md=readme_md,
         )
 
+        staged_digests: list[ArtifactDigest] = []
+
+        def _stage_to_cas(staged_paths: dict[str, Path]) -> None:
+            for entry_name, entry_path in sorted(staged_paths.items()):
+                sha_val, size_val, _ = store.put_file_in_cas(entry_path)
+                final_path = bundle_dir / entry_name
+                staged_digests.append(
+                    ArtifactDigest(
+                        name=entry_name,
+                        path_rel=store.relative_path(final_path),
+                        sha256=sha_val,
+                        size_bytes=size_val,
+                    )
+                )
+
         zip_bytes, zip_sha256, written_paths = write_export_bundle(
             bundle_files,
             bundle_dir=bundle_dir,
             out_zip_path=resolved_out,
             timestamp_utc=generated_at_utc,
             verify_round_trip=True,
+            on_staged=_stage_to_cas,
         )
-
-        output_digests = []
-        for entry_name, entry_path in sorted(written_paths.items()):
-            sha_val, size_val, _ = store.put_file_in_cas(entry_path)
-            output_digests.append(
-                ArtifactDigest(
-                    name=entry_name,
-                    path_rel=store.relative_path(entry_path),
-                    sha256=sha_val,
-                    size_bytes=size_val,
-                )
-            )
 
         store.save_stage_cache(
             stage_input_hash,
@@ -654,13 +760,13 @@ def run_export_stage(
                 "stage": "export",
                 "model_id": manifest.id,
                 "mode": resolved_mode,
-                "outputs": [d.model_dump(mode="json") for d in output_digests],
+                "outputs": [d.model_dump(mode="json") for d in staged_digests],
                 "tool_versions": tool_versions,
             },
         )
 
         rerun_cmp = compute_rerun_comparison(
-            output_digests,
+            staged_digests,
             prior_found[1] if prior_found else None,
         )
         duration_sec = round(max(0.0, time.monotonic() - t_start), 4)
@@ -670,7 +776,7 @@ def run_export_stage(
             run_id=run_id,
             stage="export",
             inputs=input_digests,
-            outputs=output_digests,
+            outputs=staged_digests,
             tool_versions=tool_versions,
             parameters={
                 "mode": resolved_mode,

@@ -15,6 +15,7 @@ from referencing import Registry
 
 from edgeforge_core.cli import invoke_cli
 from edgeforge_core.export_codegen import parse_c_array_bytes
+from edgeforge_core.ops_compat import discover_default_catalog_path
 from edgeforge_core.provenance import (
     ArtifactDigest,
     GitProvenance,
@@ -24,7 +25,17 @@ from edgeforge_core.provenance import (
 )
 from edgeforge_core.stages.export import run_export_stage
 from edgeforge_core.stages.profile import run_profile_stage
-from edgeforge_core.store import atomic_write_bytes, atomic_write_json, compute_bytes_sha256
+from edgeforge_core.store import (
+    ArtifactStore,
+    atomic_write_bytes,
+    atomic_write_json,
+    compute_bytes_sha256,
+)
+from edgeforge_core.tflite_flatbuffer import (
+    FlatBufferOperatorSpec,
+    FlatBufferTensorSpec,
+    build_minimal_tflite_flatbuffer,
+)
 from tests.conftest import validate_against_contract_schema, write_test_manifest
 from tests.fixtures.tflite_graphs import (
     build_cmsis_nn_optimized_int8_bytes,
@@ -312,6 +323,10 @@ def test_export_atomic_fault_injection_leaves_no_partial_files(
     assert "Traceback" not in res.error.log_excerpt
     assert sentinel_out.read_bytes() == sentinel_bytes
     assert list(tmp_path.glob("*.tmp")) == []
+    export_root = art_dir / "tiny_fault" / "run_fault_001" / "export"
+    bundle_dir = export_root / "int8_full"
+    assert not bundle_dir.exists()
+    assert list(export_root.glob(".*")) == []
 
     # 2) Non-existent --out must not exist if atomic replace fails
     fresh_out = tmp_path / "fresh_fail.zip"
@@ -333,7 +348,92 @@ def test_export_atomic_fault_injection_leaves_no_partial_files(
     )
     assert res2.ok is False
     assert not fresh_out.exists()
+    assert not bundle_dir.exists()
     assert list(tmp_path.glob("*.tmp")) == []
+    assert list(export_root.glob(".*")) == []
+
+    # 3) CAS promotion failure must leave zero artifacts in bundle_dir or --out
+    monkeypatch.setattr(os, "replace", real_replace)
+    cas_fail_out = tmp_path / "cas_fail.zip"
+
+    def failing_cas_put(self: ArtifactStore, src_path: Path) -> tuple[str, int, Path]:
+        raise OSError("simulated CAS disk failure")
+
+    monkeypatch.setattr(ArtifactStore, "put_file_in_cas", failing_cas_put)
+    res3 = run_export_stage(
+        "tiny_fault",
+        run_id="run_fault_001",
+        mode="int8_full",
+        out_path=cas_fail_out,
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert res3.ok is False
+    assert not cas_fail_out.exists()
+    assert not bundle_dir.exists()
+    assert list(export_root.glob(".*")) == []
+
+    # 4) Successful export followed by bundle_dir promotion failure restores prior bundle_dir
+    monkeypatch.undo()
+    good_out = tmp_path / "good_bundle.zip"
+    res_good = run_export_stage(
+        "tiny_fault",
+        run_id="run_fault_001",
+        mode="int8_full",
+        out_path=good_out,
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert res_good.ok is True
+    prior_meta_bytes = (bundle_dir / "model_metadata.json").read_bytes()
+
+    def failing_bundle_replace(src: Any, dst: Any) -> None:
+        if Path(dst).resolve() == bundle_dir.resolve() and ".staging." in Path(src).name:
+            raise OSError("simulated bundle_dir replace failure")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", failing_bundle_replace)
+    res4 = run_export_stage(
+        "tiny_fault",
+        run_id="run_fault_001",
+        mode="int8_full",
+        out_path=tmp_path / "never_written.zip",
+        force=True,
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert res4.ok is False
+    assert not (tmp_path / "never_written.zip").exists()
+    assert (bundle_dir / "model_metadata.json").read_bytes() == prior_meta_bytes
+    assert list(export_root.glob(".*")) == []
+
+    # 5) Cached export restoration failure preserves prior bundle_dir and leaves zero partial files
+    cached_fail_out = tmp_path / "cached_fail.zip"
+
+    def failing_cached_out_replace(src: Any, dst: Any) -> None:
+        if Path(dst).resolve() == cached_fail_out.resolve():
+            raise OSError("simulated cached --out failure")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", failing_cached_out_replace)
+    res5 = run_export_stage(
+        "tiny_fault",
+        run_id="run_fault_001",
+        mode="int8_full",
+        out_path=cached_fail_out,
+        force=False,
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert res5.ok is False
+    assert not cached_fail_out.exists()
+    assert (bundle_dir / "model_metadata.json").read_bytes() == prior_meta_bytes
+    assert list(tmp_path.glob("*.tmp")) == []
+    assert list(export_root.glob(".*")) == []
 
 
 def test_export_resumability_cache_hit_and_force_rerun(tmp_path: Path) -> None:
@@ -533,3 +633,135 @@ def test_export_structured_errors_without_tracebacks(tmp_path: Path) -> None:
             "--json",
         ]
     )
+
+
+def test_export_rejects_stale_profile_and_catalog_mismatch(tmp_path: Path) -> None:
+    """Stale profile.json model_sha256 or mismatched TFLM catalog fails fast cleanly."""
+    ws_root, zoo_dir, art_dir = _setup_profiled_run(
+        tmp_path,
+        model_id="tiny_prov",
+        run_id="run_prov_001",
+        mode="int8_full",
+        tflite_bytes=build_cmsis_nn_optimized_int8_bytes(),
+        targets=["cortex_m7_512k"],
+    )
+
+    # 1) Mismatched --ops-catalog version fails before writing any bundle
+    default_cat = json.loads(discover_default_catalog_path().read_text(encoding="utf-8"))
+    default_cat["tflm_version"] = "git-99999999-deadbeef"
+    bad_cat_path = tmp_path / "tflm_ops_mismatch.json"
+    bad_cat_path.write_text(json.dumps(default_cat, indent=2), encoding="utf-8")
+
+    cat_out = tmp_path / "cat_mismatch.zip"
+    res_cat = run_export_stage(
+        "tiny_prov",
+        run_id="run_prov_001",
+        mode="int8_full",
+        out_path=cat_out,
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+        ops_catalog_path=bad_cat_path,
+    )
+    assert res_cat.ok is False
+    assert res_cat.error is not None
+    assert res_cat.error.stage == "export"
+    assert "catalog version" in res_cat.error.message.lower()
+    assert not cat_out.exists()
+
+    # 2) Stale profile.json model_sha256 fails before writing any bundle
+    prof_path = art_dir / "tiny_prov" / "run_prov_001" / "profile" / "int8_full" / "profile.json"
+    prof_payload = json.loads(prof_path.read_text(encoding="utf-8"))
+    prof_payload["model_sha256"] = "f" * 64
+    prof_path.write_text(json.dumps(prof_payload, indent=2), encoding="utf-8")
+
+    stale_out = tmp_path / "stale_profile.zip"
+    res_stale = run_export_stage(
+        "tiny_prov",
+        run_id="run_prov_001",
+        mode="int8_full",
+        out_path=stale_out,
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert res_stale.ok is False
+    assert res_stale.error is not None
+    assert res_stale.error.stage == "export"
+    assert "stale profile.json" in res_stale.error.message.lower()
+    assert "profile" in res_stale.error.remediation.lower()
+    assert not stale_out.exists()
+
+
+def test_export_fp32_mode_end_to_end(
+    tmp_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Exporting --mode fp32 resolves convert/manifest.json and produces float README guide."""
+    fp32_bytes = build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(name="float_in", shape=[1, 8, 8, 3], dtype="FLOAT32"),
+            FlatBufferTensorSpec(name="float_out", shape=[1, 8, 8, 3], dtype="FLOAT32"),
+        ],
+        operators=[FlatBufferOperatorSpec(opcode_name="RELU", inputs=[0], outputs=[1])],
+        subgraph_inputs=[0],
+        subgraph_outputs=[1],
+        description="fp32_export_e2e",
+    )
+    ws_root, zoo_dir, art_dir = _setup_profiled_run(
+        tmp_path,
+        model_id="tiny_fp32_exp",
+        run_id="run_fp32_001",
+        mode="fp32",
+        tflite_bytes=fp32_bytes,
+        targets=["cortex_m7_512k"],
+    )
+    out_zip = tmp_path / "fp32_bundle.zip"
+    code, stdout, stderr = invoke_cli(
+        [
+            "export",
+            "tiny_fp32_exp",
+            "--run",
+            "run_fp32_001",
+            "--mode",
+            "fp32",
+            "--out",
+            str(out_zip),
+            "--zoo-dir",
+            str(zoo_dir),
+            "--artifacts-dir",
+            str(art_dir),
+            "--workspace-dir",
+            str(ws_root),
+        ]
+    )
+    assert code == 0, stderr
+    assert "MCU-READY" in stdout
+    assert out_zip.is_file()
+
+    with zipfile.ZipFile(out_zip, "r") as zf:
+        expected_tflite = "model_tiny_fp32_exp_fp32.tflite"
+        assert sorted(zf.namelist()) == sorted(
+            [
+                expected_tflite,
+                "model_data.h",
+                "model_data.cc",
+                "model_metadata.json",
+                "model_ops_resolver.h",
+                "README_integration.md",
+            ]
+        )
+        assert zf.read(expected_tflite) == fp32_bytes
+        _, parsed_bytes, parsed_len = parse_c_array_bytes(zf.read("model_data.cc").decode("utf-8"))
+        assert parsed_bytes == fp32_bytes
+        assert parsed_len == len(fp32_bytes)
+        meta_payload = json.loads(zf.read("model_metadata.json").decode("utf-8"))
+        validate_against_contract_schema(
+            meta_payload,
+            "model-metadata/schemas/model-metadata.schema.json",
+            contracts_registry,
+        )
+        assert meta_payload["variant"] == "fp32"
+        readme = zf.read("README_integration.md").decode("utf-8")
+        assert "input->data.f" in readme
+        assert "constexpr size_t kInputElementCount = 192u;" in readme

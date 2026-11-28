@@ -100,7 +100,7 @@ def _convert_color_np(
             lum = 0.114 * arr[..., 0] + 0.587 * arr[..., 1] + 0.299 * arr[..., 2]
         else:
             lum = 0.299 * arr[..., 0] + 0.587 * arr[..., 1] + 0.114 * arr[..., 2]
-        return lum[..., np.newaxis]
+        return cast(NDArray[np.float64], lum[..., np.newaxis])
     if src_order == "GRAY" and dst_order in ("RGB", "BGR"):
         return np.repeat(arr[..., :1], 3, axis=2)
     return arr.copy()
@@ -114,7 +114,7 @@ def _resize_nearest_np(
     src_h, src_w, _ = arr.shape
     sy = np.minimum(src_h - 1, (np.arange(target_h, dtype=np.int64) * src_h) // target_h)
     sx = np.minimum(src_w - 1, (np.arange(target_w, dtype=np.int64) * src_w) // target_w)
-    return arr[np.ix_(sy, sx)]
+    return cast(NDArray[np.float64], arr[np.ix_(sy, sx)])
 
 
 def _resize_bilinear_np(
@@ -194,7 +194,7 @@ def preprocess_image_array(
     means = np.asarray(means_list, dtype=np.float64).reshape(1, 1, channels)
     stds = np.asarray(stds_list, dtype=np.float64).reshape(1, 1, channels)
     normalized = (((resized * float(preprocess.scale)) - means) / stds).astype(np.float32)
-    return normalized[np.newaxis, ...]
+    return cast(NDArray[np.float32], normalized[np.newaxis, ...])
 
 
 def preprocess_image_hwc(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -284,6 +285,10 @@ def render_ops_resolver_h(metadata: ModelMetadataReport) -> str:
     )
 
     if not supported_methods:
+        lines.append(
+            "  // No TFLite Micro supported operators to register; "
+            "MicroMutableOpResolver capacity floored to 1."
+        )
         lines.append("  (void)resolver;")
     else:
         for idx, method in enumerate(supported_methods):
@@ -316,6 +321,7 @@ def _render_input_prep_snippet(metadata: ModelMetadataReport) -> str:
     primary_input = metadata.inputs[0]
     shape_comment = "x".join(str(dim) for dim in primary_input.shape)
     dtype_lower = primary_input.dtype.lower()
+    is_static_shape = all(dim > 0 for dim in primary_input.shape)
 
     if primary_input.scale and primary_input.zero_point and dtype_lower in ("int8", "uint8"):
         scale_val = primary_input.scale[0]
@@ -329,15 +335,20 @@ def _render_input_prep_snippet(metadata: ModelMetadataReport) -> str:
             min_q, max_q = 0, 255
             tensor_ptr = "input->data.uint8"
 
-        return "\n".join(
+        lines = [
+            "```cpp",
+            f"// Input tensor '{primary_input.name}' shape [{shape_comment}], dtype {dtype_lower}",
+            f"constexpr float kInputScale = {scale_val!r}f;",
+            f"constexpr int32_t kInputZeroPoint = {zp_val};",
+        ]
+        if is_static_shape:
+            elem_count = math.prod(primary_input.shape)
+            lines.append(f"constexpr size_t kInputElementCount = {elem_count}u;")
+        lines.extend(["", "TfLiteTensor* input = interpreter.input(0);"])
+        if not is_static_shape:
+            lines.append(f"const size_t kInputElementCount = input->bytes / sizeof({c_type});")
+        lines.extend(
             [
-                "```cpp",
-                f"// Input tensor '{primary_input.name}' shape [{shape_comment}], "
-                f"dtype {dtype_lower}",
-                f"constexpr float kInputScale = {scale_val!r}f;",
-                f"constexpr int32_t kInputZeroPoint = {zp_val};",
-                "",
-                "TfLiteTensor* input = interpreter.input(0);",
                 "for (size_t i = 0; i < kInputElementCount; ++i) {",
                 "  // Convert normalized float feature x_float -> quantized integer",
                 (
@@ -353,18 +364,28 @@ def _render_input_prep_snippet(metadata: ModelMetadataReport) -> str:
                 "```",
             ]
         )
+        return "\n".join(lines)
 
-    return "\n".join(
+    float_lines = [
+        "```cpp",
+        f"// Input tensor '{primary_input.name}' shape [{shape_comment}], dtype {dtype_lower}",
+    ]
+    if is_static_shape:
+        elem_count = math.prod(primary_input.shape)
+        float_lines.append(f"constexpr size_t kInputElementCount = {elem_count}u;")
+        float_lines.append("")
+    float_lines.append("TfLiteTensor* input = interpreter.input(0);")
+    if not is_static_shape:
+        float_lines.append("const size_t kInputElementCount = input->bytes / sizeof(float);")
+    float_lines.extend(
         [
-            "```cpp",
-            f"// Input tensor '{primary_input.name}' shape [{shape_comment}], dtype {dtype_lower}",
-            "TfLiteTensor* input = interpreter.input(0);",
             "for (size_t i = 0; i < kInputElementCount; ++i) {",
             "  input->data.f[i] = x_float[i];",
             "}",
             "```",
         ]
     )
+    return "\n".join(float_lines)
 
 
 def render_readme_integration_md(metadata: ModelMetadataReport) -> str:
@@ -373,6 +394,12 @@ def render_readme_integration_md(metadata: ModelMetadataReport) -> str:
     c_len = metadata.c_length_symbol or f"{c_sym}_len"
     model_file = metadata.model_filename or f"model_{metadata.model_id}_{metadata.variant}.tflite"
     arena_planned = metadata.arena_estimates.planned_estimate_bytes
+    arena_alloc_size = max(arena_planned, 16)
+    arena_alloc_comment = (
+        "// Static estimate is 0 B; floored to 16 B for valid C++ array allocation"
+        if arena_planned == 0
+        else "// Static estimate only; tune on target"
+    )
     arena_lower = metadata.arena_estimates.lower_bound_bytes
     flash_bytes = metadata.flash_estimate.bytes
     disclaimer = metadata.estimate_disclaimer or (
@@ -435,10 +462,7 @@ def render_readme_integration_md(metadata: ModelMetadataReport) -> str:
             "```cpp",
             "#include <cstdint>",
             "",
-            (
-                f"constexpr size_t kTensorArenaSize = {arena_planned};  "
-                "// Static estimate only; tune on target"
-            ),
+            (f"constexpr size_t kTensorArenaSize = {arena_alloc_size};  {arena_alloc_comment}"),
             "alignas(16) uint8_t tensor_arena[kTensorArenaSize];",
             "```",
             "",

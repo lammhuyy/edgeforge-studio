@@ -143,8 +143,8 @@ description: "Actionable, dependency-ordered task list for Firmware-Ready Bundle
 
 **Purpose**: Verify constitution gates, static quality checks, and end-to-end quickstart scenarios.
 
-- [ ] T030 [P] Verify static import boundaries (no TensorFlow, FastAPI, or web imports in `src/edgeforge_core/export_*.py` and `src/edgeforge_core/stages/export.py`) and zero `shell=True` calls in `tests/unit/test_export_compile.py`
-- [ ] T031 Run full quality gate suite (`.venvs/core/bin/mypy src tests`, `.venvs/core/bin/ruff check src tests`, `.venvs/core/bin/ruff format --check src tests`, `.venvs/core/bin/pytest`) and validate all scenarios in `specs/006-export-firmware-bundle/quickstart.md`
+- [X] T030 [P] Verify static import boundaries (no TensorFlow, FastAPI, or web imports in `src/edgeforge_core/export_*.py` and `src/edgeforge_core/stages/export.py`) and zero `shell=True` calls in `tests/unit/test_export_compile.py`
+- [X] T031 Run full quality gate suite (`.venvs/core/bin/mypy src tests`, `.venvs/core/bin/ruff check src tests`, `.venvs/core/bin/ruff format --check src tests`, `.venvs/core/bin/pytest`) and validate all scenarios in `specs/006-export-firmware-bundle/quickstart.md`
 
 ---
 

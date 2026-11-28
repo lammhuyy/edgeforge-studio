@@ -59,6 +59,13 @@ REQUIRED_TF_FREE_PROFILE_MODULES = (
     "ops_compat.py",
 )
 
+REQUIRED_TF_FREE_EXPORT_MODULES = (
+    "export_metadata.py",
+    "export_codegen.py",
+    "export_bundle.py",
+    "stages/export.py",
+)
+
 REQUIRED_STRICT_TYPED_PROFILE_TESTS = (
     "fixtures/tflite_graphs.py",
     "unit/test_arena_estimator.py",
@@ -71,6 +78,14 @@ REQUIRED_STRICT_TYPED_PROFILE_TESTS = (
     "contract/test_zoo_manifest_contract.py",
     "integration/test_profile_cli.py",
     "integration/test_profile_converted_model.py",
+)
+
+REQUIRED_STRICT_TYPED_EXPORT_TESTS = (
+    "unit/test_export_metadata.py",
+    "unit/test_export_codegen.py",
+    "unit/test_export_compile.py",
+    "contract/test_model_metadata_contract.py",
+    "integration/test_export_stage.py",
 )
 
 
@@ -111,6 +126,7 @@ def test_heavy_frameworks_isolated_from_core_orchestrator() -> None:
         *REQUIRED_TF_FREE_QUANTIZE_MODULES,
         *REQUIRED_TF_FREE_EVALUATE_MODULES,
         *REQUIRED_TF_FREE_PROFILE_MODULES,
+        *REQUIRED_TF_FREE_EXPORT_MODULES,
     )
     for required_rel in required_modules:
         assert required_rel in scanned, (
@@ -220,19 +236,26 @@ def test_strict_type_annotations_across_src_and_tests() -> None:
             tree = ast.parse(source, filename=str(py_file))
             _assert_file_strict_type_annotations(py_file, source, tree)
 
-    for required_src in REQUIRED_TF_FREE_PROFILE_MODULES:
-        assert required_src in scanned_src, (
-            f"Missing strict-typed profile src module: {required_src}"
-        )
+    for required_src in (*REQUIRED_TF_FREE_PROFILE_MODULES, *REQUIRED_TF_FREE_EXPORT_MODULES):
+        assert required_src in scanned_src, f"Missing strict-typed src module: {required_src}"
     schema_rels = {
         f.relative_to(SRC_ROOT).as_posix()
         for f in sorted((SRC_ROOT / "_tflite_schema").glob("*.py"))
     }
     assert schema_rels.issubset(scanned_src)
-    for required_test in REQUIRED_STRICT_TYPED_PROFILE_TESTS:
-        assert required_test in scanned_tests, (
-            f"Missing strict-typed profile test module: {required_test}"
-        )
+    for required_test in (
+        *REQUIRED_STRICT_TYPED_PROFILE_TESTS,
+        *REQUIRED_STRICT_TYPED_EXPORT_TESTS,
+    ):
+        assert required_test in scanned_tests, f"Missing strict-typed test module: {required_test}"
+
+
+def test_export_tests_enforce_shell_false() -> None:
+    """Export compile and integration tests must never invoke subprocess with shell=True."""
+    for test_rel in ("unit/test_export_compile.py", "integration/test_export_stage.py"):
+        py_file = TESTS_ROOT / test_rel
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        _assert_subprocess_shell_false(py_file, tree)
 
 
 def test_generate_tflm_ops_script_boundaries_and_strict_typing() -> None:

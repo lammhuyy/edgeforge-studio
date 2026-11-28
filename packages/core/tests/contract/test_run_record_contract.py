@@ -4,21 +4,33 @@ from __future__ import annotations
 
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from referencing import Registry
 
 from edgeforge_core.ops_compat import load_tflm_ops_catalog
+from edgeforge_core.provenance import (
+    ArtifactDigest,
+    GitProvenance,
+    QuantizedVariantRecord,
+    RunStageManifest,
+    utc_now_iso,
+)
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.evaluate import run_evaluate_stage
+from edgeforge_core.stages.export import run_export_stage
 from edgeforge_core.stages.profile import run_profile_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
+from edgeforge_core.store import atomic_write_bytes, atomic_write_json, compute_bytes_sha256
 from tests.conftest import (
     TinyCnnEvaluateWorkspace,
     TinyCnnQuantizeWorkspace,
     TinyCnnWorkspace,
     validate_against_contract_schema,
+    write_test_manifest,
 )
+from tests.fixtures.tflite_graphs import build_cmsis_nn_optimized_int8_bytes
 
 
 def test_convert_emits_valid_run_record_manifests(
@@ -347,3 +359,146 @@ def test_profile_emits_valid_run_record_profile_and_manifest(
     }.issubset(in_names)
     out_names = {out["name"] for out in manifest_payload["outputs"]}
     assert {"profile_json", "profile_summary"}.issubset(out_names)
+
+
+def test_export_emits_valid_run_record_manifest(
+    tmp_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """export emits export/manifest.json conforming to run-record/manifest.schema.json."""
+    ws_root = tmp_path / "ws"
+    zoo_dir = ws_root / "zoo" / "models"
+    art_dir = ws_root / "artifacts"
+    weights_path = ws_root / "weights" / "tiny_exp.pt"
+    weights_path.parent.mkdir(parents=True, exist_ok=True)
+    weights_path.write_bytes(b"weights")
+
+    model_id = "tiny_exp_record"
+    run_id = "run_export_contract_001"
+    write_test_manifest(
+        zoo_dir=zoo_dir,
+        model_id=model_id,
+        entrypoint="tests.fixtures.tiny_cnn",
+        weights_path=weights_path,
+        default_modes=["int8_full"],
+    )
+    tflite_bytes = build_cmsis_nn_optimized_int8_bytes()
+    tflite_rel = f"artifacts/{model_id}/{run_id}/quantize/int8_full.tflite"
+    atomic_write_bytes(ws_root / tflite_rel, tflite_bytes)
+    sha256 = compute_bytes_sha256(tflite_bytes)
+    q_manifest = RunStageManifest(
+        schema_version="1.2.0",
+        model_id=model_id,
+        run_id=run_id,
+        stage="quantize",
+        inputs=[
+            ArtifactDigest(
+                name="fp32_tflite",
+                path_rel=f"artifacts/{model_id}/{run_id}/convert/model_fp32.tflite",
+                sha256=sha256,
+                size_bytes=len(tflite_bytes),
+            )
+        ],
+        outputs=[
+            ArtifactDigest(
+                name="int8_full_tflite",
+                path_rel=tflite_rel,
+                sha256=sha256,
+                size_bytes=len(tflite_bytes),
+            )
+        ],
+        tool_versions={"edgeforge_core": "0.1.0"},
+        parameters={"modes": ["int8_full"]},
+        seed=42,
+        git=GitProvenance(commit_sha="a" * 40, dirty=False),
+        timestamp_utc=utc_now_iso(),
+        duration_sec=0.01,
+        variants=[
+            QuantizedVariantRecord(
+                variant="int8_full",
+                tflite_path_rel=tflite_rel,
+                model_sha256=sha256,
+                file_size_bytes=len(tflite_bytes),
+                compression_ratio=1.0,
+                mcu_deployable=True,
+                mcu_deployable_reason="Synthetic fixture",
+                io_type="int8",
+            )
+        ],
+    )
+    atomic_write_json(
+        art_dir / model_id / run_id / "quantize" / "manifest.json",
+        q_manifest.model_dump(mode="json"),
+    )
+
+    prof = run_profile_stage(
+        model_id,
+        run_id=run_id,
+        variant="int8_full",
+        targets=["cortex_m7_512k"],
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert prof.ok is True, prof.error
+
+    out1 = tmp_path / "exp1.zip"
+    exp1 = run_export_stage(
+        model_id,
+        run_id=run_id,
+        mode="int8_full",
+        out_path=out1,
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert exp1.ok is True, exp1.error
+
+    manifest_file = art_dir / model_id / run_id / "export" / "manifest.json"
+    assert manifest_file.is_file()
+    first_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        first_manifest,
+        "run-record/schemas/manifest.schema.json",
+        contracts_registry,
+    )
+    expected_catalog, _ = load_tflm_ops_catalog()
+    assert first_manifest["schema_version"] == "1.4.0"
+    assert first_manifest["stage"] == "export"
+    assert first_manifest["tool_versions"]["tflm_ops_list"] == expected_catalog.tflm_version
+    assert "edgeforge_core" in first_manifest["tool_versions"]
+    assert "python" in first_manifest["tool_versions"]
+    assert "tflite_schema" in first_manifest["tool_versions"]
+    assert first_manifest["duration_sec"] >= 0.0
+    out_names = {entry["name"] for entry in first_manifest["outputs"]}
+    assert {
+        "bundle.zip",
+        "model_data.h",
+        "model_data.cc",
+        "model_metadata.json",
+        "model_ops_resolver.h",
+        "README_integration.md",
+        f"model_{model_id}_int8_full.tflite",
+    }.issubset(out_names)
+
+    # Forced rerun checks rerun_comparison
+    out2 = tmp_path / "exp2.zip"
+    exp2 = run_export_stage(
+        model_id,
+        run_id=run_id,
+        mode="int8_full",
+        out_path=out2,
+        force=True,
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert exp2.ok is True, exp2.error
+    second_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        second_manifest,
+        "run-record/schemas/manifest.schema.json",
+        contracts_registry,
+    )
+    assert second_manifest["rerun_comparison"] is not None
+    assert second_manifest["rerun_comparison"]["output_hashes_matched"] is True

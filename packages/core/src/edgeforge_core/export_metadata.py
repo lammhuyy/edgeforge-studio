@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
 C_IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
 McuReadyStatus = Literal["MCU-READY", "NOT MCU-READY"]
+DTYPE_64BIT: frozenset[str] = frozenset({"INT64", "FLOAT64", "UINT64", "COMPLEX128"})
 
 
 class ModelMetadataTensor(BaseModel):
@@ -297,7 +298,10 @@ def evaluate_mcu_readiness(
 
     for op in profile.operators:
         if op.classification in ("UNSUPPORTED", "UNKNOWN"):
-            op_label = op.custom_op_name or op.builtin_code
+            if op.builtin_code == "CUSTOM" and op.custom_op_name:
+                op_label = f"CUSTOM ({op.custom_op_name})"
+            else:
+                op_label = op.custom_op_name or op.builtin_code
             hint_suffix = f" ({op.remediation_hint})" if op.remediation_hint else ""
             reasons.append(
                 f"Operator #{op.index} {op_label} is {op.classification} in TFLite Micro"
@@ -314,6 +318,18 @@ def evaluate_mcu_readiness(
         joined = ", ".join(dynamic_names[:5])
         suffix = f" (+{len(dynamic_names) - 5} more)" if len(dynamic_names) > 5 else ""
         reasons.append(f"Model contains dynamic-shape tensor(s): {joined}{suffix}.")
+
+    tensors_64bit = [
+        f"{tensor.name or f'tensor_{tensor.index}'} ({tensor.dtype})"
+        for tensor in subgraph_tensors
+        if tensor.dtype.upper() in DTYPE_64BIT
+    ]
+    if tensors_64bit:
+        joined_64 = ", ".join(tensors_64bit[:5])
+        suffix_64 = f" (+{len(tensors_64bit) - 5} more)" if len(tensors_64bit) > 5 else ""
+        reasons.append(
+            f"Model contains 64-bit tensor(s) unsupported on typical MCUs: {joined_64}{suffix_64}."
+        )
 
     if profile.target_verdicts and all(
         verdict.verdict == "DOES_NOT_FIT" for verdict in profile.target_verdicts

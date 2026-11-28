@@ -6,7 +6,9 @@ import json
 import platform
 import re
 import time
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -16,16 +18,18 @@ from edgeforge_core.errors import (
     EdgeForgeConvertError,
     ExportCliData,
     ExportCliEnvelope,
+    StructuredError,
     build_stage_failure_error,
 )
 from edgeforge_core.export_bundle import ExportBundleFiles, write_export_bundle
 from edgeforge_core.export_codegen import (
+    build_model_symbol_name,
     render_model_data_cc,
     render_model_data_h,
     render_ops_resolver_h,
     render_readme_integration_md,
 )
-from edgeforge_core.export_metadata import build_model_metadata
+from edgeforge_core.export_metadata import ModelMetadataReport, build_model_metadata
 from edgeforge_core.manifest import load_zoo_model_by_id
 from edgeforge_core.ops_compat import discover_default_catalog_path, load_tflm_ops_catalog
 from edgeforge_core.provenance import (
@@ -36,11 +40,18 @@ from edgeforge_core.provenance import (
     RunStageManifest,
     ToolchainLock,
     VariantName,
+    compute_rerun_comparison,
     detect_git_provenance,
     load_toolchain_lock,
     utc_now_iso,
 )
-from edgeforge_core.store import ArtifactStore, atomic_write_json, compute_sha256
+from edgeforge_core.store import (
+    ArtifactStore,
+    atomic_copy_file,
+    atomic_write_json,
+    atomic_write_text,
+    compute_sha256,
+)
 from edgeforge_core.tflite_flatbuffer import inspect_tflite_flatbuffer
 
 VALID_EXPORT_MODES: tuple[VariantName, ...] = (
@@ -65,6 +76,51 @@ def _build_export_tool_versions(lock: ToolchainLock, tflm_version: str) -> dict[
         for pkg_name, pkg_ver in core_env.packages.items():
             versions[f"core.{pkg_name}"] = pkg_ver
     return versions
+
+
+def _parse_manifest_timestamp(manifest_file: Path) -> datetime:
+    try:
+        payload = json.loads(manifest_file.read_text(encoding="utf-8"))
+        raw_ts = payload.get("timestamp_utc")
+        if isinstance(raw_ts, str) and raw_ts:
+            normalized = raw_ts[:-1] + "+00:00" if raw_ts.endswith("Z") else raw_ts
+            dt = datetime.fromisoformat(normalized)
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    except (OSError, json.JSONDecodeError, ValueError):
+        pass
+    return datetime.fromtimestamp(manifest_file.stat().st_mtime, tz=UTC)
+
+
+def _find_latest_export_manifest(artifacts_root: Path, model_id: str) -> tuple[str, Path] | None:
+    model_dir = artifacts_root / model_id
+    if not model_dir.is_dir():
+        return None
+    candidates: list[tuple[datetime, int, str, Path]] = []
+    for run_dir in model_dir.iterdir():
+        if not run_dir.is_dir():
+            continue
+        manifest_file = run_dir / "export" / "manifest.json"
+        if manifest_file.is_file():
+            ts = _parse_manifest_timestamp(manifest_file)
+            candidates.append((ts, manifest_file.stat().st_mtime_ns, run_dir.name, manifest_file))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    latest = candidates[-1]
+    return latest[2], latest[3]
+
+
+def _persist_failed_export_stage(stage_dir: Path, err: StructuredError) -> None:
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    log_path = stage_dir / "stage.log"
+    entry = f"[{utc_now_iso()}] ERROR export: {err.message}\n"
+    if not log_path.is_file() or log_path.stat().st_size == 0:
+        extra = f"{err.log_excerpt}\n" if err.log_excerpt else ""
+        atomic_write_text(log_path, entry + extra)
+    else:
+        with log_path.open("a", encoding="utf-8") as fh:
+            fh.write(entry)
+    atomic_write_json(stage_dir / "error.json", err.model_dump(mode="json"))
 
 
 def _resolve_verified_artifact(
@@ -263,6 +319,72 @@ def _load_profile_for_variant(
     return report, target_path, profile_timestamp
 
 
+def _try_restore_cached_export(
+    store: ArtifactStore,
+    *,
+    cached: dict[str, Any],
+    bundle_dir: Path,
+    out_zip_path: Path,
+    model_filename: str,
+) -> tuple[list[ArtifactDigest], ModelMetadataReport, str, int, dict[str, Path]] | None:
+    outputs_raw = cached.get("outputs")
+    if not isinstance(outputs_raw, list):
+        return None
+
+    by_name = {
+        entry["name"]: entry
+        for entry in outputs_raw
+        if isinstance(entry, dict) and isinstance(entry.get("name"), str)
+    }
+    required_names = (
+        model_filename,
+        "model_data.h",
+        "model_data.cc",
+        "model_metadata.json",
+        "model_ops_resolver.h",
+        "README_integration.md",
+        "bundle.zip",
+    )
+    if any(name not in by_name for name in required_names):
+        return None
+
+    shas: dict[str, str] = {}
+    for name in required_names:
+        sha = str(by_name[name].get("sha256") or "")
+        if len(sha) != 64:
+            return None
+        blob = store.cas_blob_path(sha)
+        if not blob.is_file() or compute_sha256(blob) != sha:
+            return None
+        shas[name] = sha
+
+    meta_blob = store.cas_blob_path(shas["model_metadata.json"])
+    try:
+        metadata = ModelMetadataReport.model_validate_json(meta_blob.read_text(encoding="utf-8"))
+    except (OSError, ValidationError, ValueError):
+        return None
+
+    zip_blob = store.cas_blob_path(shas["bundle.zip"])
+    resolved_out = out_zip_path.resolve()
+    store_zip_dest = (bundle_dir / "bundle.zip").resolve()
+    if resolved_out != store_zip_dest:
+        if resolved_out.is_dir():
+            raise IsADirectoryError(f"Output path points to a directory: {resolved_out}")
+        atomic_copy_file(zip_blob, resolved_out)
+
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    written_paths: dict[str, Path] = {}
+    output_digests: list[ArtifactDigest] = []
+    for name in sorted(required_names):
+        dest = bundle_dir / name
+        digest = store.restore_cas_output(shas[name], name, dest)
+        written_paths[name] = dest
+        output_digests.append(digest)
+
+    zip_size = written_paths["bundle.zip"].stat().st_size
+    return output_digests, metadata, shas["bundle.zip"], zip_size, written_paths
+
+
 def run_export_stage(
     model_id: str,
     *,
@@ -313,12 +435,17 @@ def run_export_stage(
     ws_root = (workspace_root or PACKAGE_ROOT).resolve()
     art_root = (artifacts_root or (ws_root / "artifacts")).resolve()
     store = ArtifactStore(art_root, workspace_root=ws_root)
+    export_stage_dir: Path | None = None
 
     try:
         t_start = time.monotonic()
         lock = load_toolchain_lock(toolchain_lock_path)
         git_info = detect_git_provenance(ws_root)
-        manifest, _ = load_zoo_model_by_id(model_id, zoo_dir=zoo_root)
+        manifest, manifest_path = load_zoo_model_by_id(model_id, zoo_dir=zoo_root)
+        manifest_sha256 = compute_sha256(manifest_path)
+
+        if (art_root / manifest.id / run_id).is_dir():
+            export_stage_dir = store.stage_dir(manifest.id, run_id, "export")
 
         tflite_path, tflite_digest, source_ts = _resolve_variant_tflite(
             artifacts_root=art_root,
@@ -343,6 +470,123 @@ def run_export_stage(
         catalog, catalog_sha256 = load_tflm_ops_catalog(resolved_catalog_path)
         tool_versions = _build_export_tool_versions(lock, catalog.tflm_version)
 
+        profile_digest = ArtifactDigest(
+            name=f"{resolved_mode}_profile",
+            path_rel=store.relative_path(profile_path),
+            sha256=compute_sha256(profile_path),
+            size_bytes=profile_path.stat().st_size,
+        )
+        catalog_digest = ArtifactDigest(
+            name="tflm_ops_catalog",
+            path_rel=store.relative_path(resolved_catalog_path),
+            sha256=catalog_sha256,
+            size_bytes=resolved_catalog_path.stat().st_size,
+        )
+        input_digests = [tflite_digest, profile_digest, catalog_digest]
+        expected_c_symbol = build_model_symbol_name(manifest.id, resolved_mode)
+        model_filename = f"model_{manifest.id}_{resolved_mode}.tflite"
+
+        stage_input_hash = store.compute_stage_input_hash(
+            stage="export",
+            model_id=manifest.id,
+            input_digests=input_digests,
+            manifest_subset={
+                "mode": resolved_mode,
+                "manifest_sha256": manifest_sha256,
+                "generated_at_utc": generated_at_utc,
+                "c_symbol_name": expected_c_symbol,
+            },
+            tool_versions=tool_versions,
+            seed=0,
+        )
+
+        export_stage_dir = store.stage_dir(manifest.id, run_id, "export")
+        bundle_dir = export_stage_dir / resolved_mode
+        resolved_out = out_path if out_path.is_absolute() else (Path.cwd() / out_path)
+        resolved_out = resolved_out.resolve()
+        prior_found = _find_latest_export_manifest(art_root, manifest.id)
+
+        if not force:
+            cached = store.lookup_stage_cache(stage_input_hash)
+            if cached is not None:
+                restored = _try_restore_cached_export(
+                    store,
+                    cached=cached,
+                    bundle_dir=bundle_dir,
+                    out_zip_path=resolved_out,
+                    model_filename=model_filename,
+                )
+                if restored is not None:
+                    (
+                        output_digests,
+                        metadata,
+                        zip_sha256,
+                        zip_size,
+                        written_paths,
+                    ) = restored
+                    rerun_cmp = compute_rerun_comparison(
+                        output_digests,
+                        prior_found[1] if prior_found else None,
+                    )
+                    duration_sec = round(max(0.0, time.monotonic() - t_start), 4)
+                    stage_manifest = RunStageManifest(
+                        schema_version="1.4.0",
+                        model_id=manifest.id,
+                        run_id=run_id,
+                        stage="export",
+                        inputs=input_digests,
+                        outputs=output_digests,
+                        tool_versions=tool_versions,
+                        parameters={
+                            "mode": resolved_mode,
+                            "force": False,
+                            "cache_hit": True,
+                            "stage_input_hash": stage_input_hash,
+                            "generated_at_utc": generated_at_utc,
+                            "mcu_ready": metadata.mcu_ready,
+                            "out_path": str(resolved_out),
+                        },
+                        seed=0,
+                        git=git_info,
+                        timestamp_utc=utc_now_iso(),
+                        duration_sec=duration_sec,
+                        rerun_comparison=rerun_cmp,
+                    )
+                    atomic_write_json(
+                        export_stage_dir / "manifest.json",
+                        stage_manifest.model_dump(mode="json"),
+                    )
+                    (export_stage_dir / "error.json").unlink(missing_ok=True)
+                    archive_names = sorted(name for name in written_paths if name != "bundle.zip")
+                    return ExportCliEnvelope(
+                        schema_version="1.5.0",
+                        command="export",
+                        ok=True,
+                        data=ExportCliData(
+                            bundle_dir_rel=store.relative_path(bundle_dir),
+                            tflite_path_rel=store.relative_path(written_paths[model_filename]),
+                            header_path_rel=store.relative_path(written_paths["model_data.h"]),
+                            source_path_rel=store.relative_path(written_paths["model_data.cc"]),
+                            resolver_path_rel=store.relative_path(
+                                written_paths["model_ops_resolver.h"]
+                            ),
+                            readme_path_rel=store.relative_path(
+                                written_paths["README_integration.md"]
+                            ),
+                            metadata_path_rel=store.relative_path(
+                                written_paths["model_metadata.json"]
+                            ),
+                            bundle_zip_path_rel=store.relative_path(written_paths["bundle.zip"]),
+                            out_path=str(resolved_out),
+                            bundle_sha256=zip_sha256,
+                            bundle_size_bytes=zip_size,
+                            files=archive_names,
+                            metadata=metadata,
+                            manifest=stage_manifest,
+                        ),
+                        error=None,
+                    )
+
         inspection = inspect_tflite_flatbuffer(tflite_path)
         tflite_bytes = tflite_path.read_bytes()
 
@@ -354,8 +598,8 @@ def run_export_stage(
             generated_at_utc=generated_at_utc,
             tool_version=CORE_VERSION,
         )
-        c_symbol = metadata.c_symbol_name or f"model_{manifest.id}_{resolved_mode}_data"
-        model_filename = metadata.model_filename or f"model_{manifest.id}_{resolved_mode}.tflite"
+        c_symbol = metadata.c_symbol_name or expected_c_symbol
+        actual_model_filename = metadata.model_filename or model_filename
 
         model_data_h = render_model_data_h(
             symbol_name=c_symbol,
@@ -375,7 +619,7 @@ def run_export_stage(
         metadata_json_str = json.dumps(metadata.model_dump(mode="json"), indent=2) + "\n"
 
         bundle_files = ExportBundleFiles(
-            tflite_filename=model_filename,
+            tflite_filename=actual_model_filename,
             tflite_bytes=tflite_bytes,
             model_data_h=model_data_h,
             model_data_cc=model_data_cc,
@@ -383,11 +627,6 @@ def run_export_stage(
             model_ops_resolver_h=model_ops_resolver_h,
             readme_integration_md=readme_md,
         )
-
-        export_stage_dir = store.stage_dir(manifest.id, run_id, "export")
-        bundle_dir = export_stage_dir / resolved_mode
-        resolved_out = out_path if out_path.is_absolute() else (Path.cwd() / out_path)
-        resolved_out = resolved_out.resolve()
 
         zip_bytes, zip_sha256, written_paths = write_export_bundle(
             bundle_files,
@@ -397,57 +636,64 @@ def run_export_stage(
             verify_round_trip=True,
         )
 
-        bundle_zip_path = written_paths["bundle.zip"]
-        store.put_file_in_cas(bundle_zip_path)
-
-        output_digests: list[ArtifactDigest] = []
+        output_digests = []
         for entry_name, entry_path in sorted(written_paths.items()):
+            sha_val, size_val, _ = store.put_file_in_cas(entry_path)
             output_digests.append(
                 ArtifactDigest(
                     name=entry_name,
                     path_rel=store.relative_path(entry_path),
-                    sha256=compute_sha256(entry_path),
-                    size_bytes=entry_path.stat().st_size,
+                    sha256=sha_val,
+                    size_bytes=size_val,
                 )
             )
 
-        profile_digest = ArtifactDigest(
-            name=f"{resolved_mode}_profile",
-            path_rel=store.relative_path(profile_path),
-            sha256=compute_sha256(profile_path),
-            size_bytes=profile_path.stat().st_size,
-        )
-        catalog_digest = ArtifactDigest(
-            name="tflm_ops_catalog",
-            path_rel=store.relative_path(resolved_catalog_path),
-            sha256=catalog_sha256,
-            size_bytes=resolved_catalog_path.stat().st_size,
+        store.save_stage_cache(
+            stage_input_hash,
+            {
+                "stage": "export",
+                "model_id": manifest.id,
+                "mode": resolved_mode,
+                "outputs": [d.model_dump(mode="json") for d in output_digests],
+                "tool_versions": tool_versions,
+            },
         )
 
+        rerun_cmp = compute_rerun_comparison(
+            output_digests,
+            prior_found[1] if prior_found else None,
+        )
         duration_sec = round(max(0.0, time.monotonic() - t_start), 4)
         stage_manifest = RunStageManifest(
-            schema_version="1.2.0",
+            schema_version="1.4.0",
             model_id=manifest.id,
             run_id=run_id,
             stage="export",
-            inputs=[tflite_digest, profile_digest, catalog_digest],
+            inputs=input_digests,
             outputs=output_digests,
             tool_versions=tool_versions,
             parameters={
                 "mode": resolved_mode,
                 "force": force,
+                "cache_hit": False,
+                "stage_input_hash": stage_input_hash,
+                "generated_at_utc": generated_at_utc,
                 "mcu_ready": metadata.mcu_ready,
                 "out_path": str(resolved_out),
             },
             seed=0,
             git=git_info,
-            timestamp_utc=generated_at_utc,
+            timestamp_utc=utc_now_iso(),
             duration_sec=duration_sec,
+            rerun_comparison=rerun_cmp,
         )
         atomic_write_json(
-            export_stage_dir / "manifest.json", stage_manifest.model_dump(mode="json")
+            export_stage_dir / "manifest.json",
+            stage_manifest.model_dump(mode="json"),
         )
+        (export_stage_dir / "error.json").unlink(missing_ok=True)
 
+        bundle_zip_path = written_paths["bundle.zip"]
         archive_names = [name for name, _ in bundle_files.to_archive_entries()]
         return ExportCliEnvelope(
             schema_version="1.5.0",
@@ -455,7 +701,7 @@ def run_export_stage(
             ok=True,
             data=ExportCliData(
                 bundle_dir_rel=store.relative_path(bundle_dir),
-                tflite_path_rel=store.relative_path(written_paths[model_filename]),
+                tflite_path_rel=store.relative_path(written_paths[actual_model_filename]),
                 header_path_rel=store.relative_path(written_paths["model_data.h"]),
                 source_path_rel=store.relative_path(written_paths["model_data.cc"]),
                 resolver_path_rel=store.relative_path(written_paths["model_ops_resolver.h"]),
@@ -472,17 +718,18 @@ def run_export_stage(
             error=None,
         )
     except EdgeForgeConvertError as exc:
+        if export_stage_dir is not None:
+            _persist_failed_export_stage(export_stage_dir, exc.structured_error)
         return ExportCliEnvelope(ok=False, data=None, error=exc.structured_error)
     except (OSError, ValueError, ValidationError) as exc:
-        return ExportCliEnvelope(
-            ok=False,
-            data=None,
-            error=build_stage_failure_error(
-                stage="export",
-                message=f"Export failed for {model_id}/{run_id}/{mode}: {exc}",
-                raw_log=f"{type(exc).__name__}: {exc}",
-                remediation=(
-                    "Verify input artifacts, profile.json, and destination output path permissions."
-                ),
+        err = build_stage_failure_error(
+            stage="export",
+            message=f"Export failed for {model_id}/{run_id}/{mode}: {exc}",
+            raw_log=f"{type(exc).__name__}: {exc}",
+            remediation=(
+                "Verify input artifacts, profile.json, and destination output path permissions."
             ),
         )
+        if export_stage_dir is not None:
+            _persist_failed_export_stage(export_stage_dir, err)
+        return ExportCliEnvelope(ok=False, data=None, error=err)

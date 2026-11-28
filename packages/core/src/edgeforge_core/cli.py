@@ -385,7 +385,11 @@ def _render_export_result(envelope: dict[str, Any], *, json_mode: bool) -> int:
     if envelope.get("ok"):
         data = envelope["data"]
         meta = data["metadata"]
-        readiness = "MCU-READY" if meta["mcu_ready"] else "NOT MCU-READY"
+        readiness = (
+            "MCU-READY"
+            if meta["mcu_ready"]
+            else "NOT MCU-READY (WARNING: not deployable to TFLite Micro as-is)"
+        )
         sys.stdout.write(
             f"Exported {meta['model_id']} ({meta['variant']}, run_id={meta['run_id']})\n"
             f"  MCU Readiness: {readiness}\n"
@@ -432,6 +436,10 @@ def export_cmd(
     ],
     force: Annotated[bool, typer.Option("--force", help="Recompute export ignoring cache")] = False,
     json_mode: Annotated[bool, typer.Option("--json", help="Emit core-facade JSON")] = False,
+    ops_catalog: Annotated[
+        Path | None,
+        typer.Option("--ops-catalog", help="Override TFLM operator catalog JSON path"),
+    ] = None,
     zoo_dir: Annotated[
         Path | None, typer.Option("--zoo-dir", help="Override zoo/models directory")
     ] = None,
@@ -453,6 +461,7 @@ def export_cmd(
         workspace_root=workspace_dir,
         zoo_root=zoo_dir,
         artifacts_root=artifacts_dir,
+        ops_catalog_path=ops_catalog,
     )
     code = _render_export_result(env.model_dump(mode="json"), json_mode=json_mode)
     raise typer.Exit(code=code)

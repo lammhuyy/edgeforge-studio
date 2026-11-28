@@ -10,7 +10,7 @@ from edgeforge_core.export_codegen import (
     render_ops_resolver_h,
     render_readme_integration_md,
 )
-from edgeforge_core.export_metadata import build_model_metadata
+from edgeforge_core.export_metadata import build_model_metadata, evaluate_mcu_readiness
 from edgeforge_core.manifest import load_zoo_model_by_id
 from edgeforge_core.mcu_targets import load_mcu_target_by_name
 from edgeforge_core.ops_compat import (
@@ -26,6 +26,15 @@ from edgeforge_core.tflite_flatbuffer import (
     inspect_tflite_flatbuffer,
 )
 from edgeforge_core.verdict import evaluate_targets
+from tests.fixtures.tflite_graphs import (
+    build_cmsis_nn_optimized_int8_bytes,
+    build_custom_op_bytes,
+    build_dynamic_shape_compat_bytes,
+    build_sized_target_model_bytes,
+    build_tensor_64bit_bytes,
+    build_unknown_opcode_bytes,
+    build_unsupported_builtin_op_bytes,
+)
 
 
 def _build_quantized_cnn_fixture(tmp_path: Path) -> Path:
@@ -269,3 +278,135 @@ def test_ops_resolver_header_and_readme_for_quantized_and_fp32_models(tmp_path: 
     readme_f = render_readme_integration_md(f_meta)
     assert "float" in readme_f.lower()
     assert "input->data.f" in readme_f
+
+
+def _build_profile_from_bytes(
+    tmp_path: Path,
+    name: str,
+    raw_bytes: bytes,
+    *,
+    target_names: list[str] | None = None,
+) -> tuple[Path, Path]:
+    path = tmp_path / f"{name}.tflite"
+    path.write_bytes(raw_bytes)
+    return path, tmp_path
+
+
+def test_evaluate_mcu_readiness_covers_all_blocking_and_ready_cases(tmp_path: Path) -> None:
+    """evaluate_mcu_readiness rejects unsupported/custom/unknown/dynamic/64bit/non-fit cases."""
+    catalog, catalog_sha256 = load_tflm_ops_catalog(discover_default_catalog_path())
+    manifest, _ = load_zoo_model_by_id("mobilenetv2_035_96")
+
+    def _run_case(
+        case_name: str,
+        raw_bytes: bytes,
+        *,
+        target_names: list[str] | None = None,
+    ) -> tuple[bool, str, list[str], str, str]:
+        tflite_path = tmp_path / f"{case_name}.tflite"
+        tflite_path.write_bytes(raw_bytes)
+        inspection = inspect_tflite_flatbuffer(tflite_path)
+        arena = estimate_tensor_arena(inspection)
+        targets = [load_mcu_target_by_name(t)[0] for t in target_names] if target_names else None
+        compat = analyze_model_compatibility(
+            inspection,
+            catalog=catalog,
+            catalog_sha256=catalog_sha256,
+            variant="int8_full",
+            targets=targets,
+        )
+        verdicts = (
+            evaluate_targets(
+                targets,
+                flash_used_bytes=inspection.file_size_bytes,
+                arena=arena,
+            )
+            if targets
+            else []
+        )
+        profile = build_profile_report(
+            inspection=inspection,
+            arena=arena,
+            model_id="mobilenetv2_035_96",
+            run_id=f"run_{case_name}",
+            variant="int8_full",
+            compatibility=compat,
+            target_verdicts=verdicts,
+        )
+        ready, status, reasons = evaluate_mcu_readiness(profile=profile, inspection=inspection)
+        meta = build_model_metadata(
+            inspection=inspection,
+            profile=profile,
+            manifest=manifest,
+            catalog=catalog,
+            generated_at_utc="2026-11-27T16:00:00Z",
+            tool_version="0.1.0",
+        )
+        assert meta.mcu_ready is ready
+        assert meta.mcu_ready_status == status
+        assert meta.mcu_ready_reasons == reasons
+        return (
+            ready,
+            status,
+            reasons,
+            render_ops_resolver_h(meta),
+            render_readme_integration_md(meta),
+        )
+
+    # 1. UNSUPPORTED builtin op
+    r1, s1, reasons1, res_h1, readme1 = _run_case(
+        "unsupported_builtin", build_unsupported_builtin_op_bytes()
+    )
+    assert r1 is False
+    assert s1 == "NOT MCU-READY"
+    assert any("UNSUPPORTED" in msg for msg in reasons1)
+    assert "NOT MCU-READY" in res_h1
+    assert "cannot be registered" in res_h1
+    assert "WARNING: NOT MCU-READY" in readme1
+
+    # 2. CUSTOM op
+    r2, s2, reasons2, res_h2, _ = _run_case("custom_op", build_custom_op_bytes())
+    assert r2 is False
+    assert s2 == "NOT MCU-READY"
+    assert any("CUSTOM" in msg and "EdgeForgeCustomNorm" in msg for msg in reasons2)
+    assert "EdgeForgeCustomNorm" in res_h2
+    assert "AddEdgeForgeCustomNorm" not in res_h2
+
+    # 3. UNKNOWN opcode
+    r3, s3, reasons3, _, _ = _run_case("unknown_op", build_unknown_opcode_bytes())
+    assert r3 is False
+    assert s3 == "NOT MCU-READY"
+    assert any("UNKNOWN" in msg for msg in reasons3)
+
+    # 4. Dynamic-shape tensor
+    r4, s4, reasons4, _, _ = _run_case("dynamic_shape", build_dynamic_shape_compat_bytes())
+    assert r4 is False
+    assert s4 == "NOT MCU-READY"
+    assert any("dynamic-shape" in msg for msg in reasons4)
+
+    # 5. 64-bit tensor
+    r5, s5, reasons5, _, _ = _run_case("tensor_64bit", build_tensor_64bit_bytes())
+    assert r5 is False
+    assert s5 == "NOT MCU-READY"
+    assert any("64-bit" in msg and "INT64" in msg for msg in reasons5)
+
+    # 6. All DOES_NOT_FIT target verdicts
+    oversized_bytes = build_sized_target_model_bytes(activation_bytes=60_000, weight_bytes=120_000)
+    r6, s6, reasons6, _, _ = _run_case(
+        "does_not_fit", oversized_bytes, target_names=["cortex_m4_64k"]
+    )
+    assert r6 is False
+    assert s6 == "NOT MCU-READY"
+    assert any("cortex_m4_64k" in msg and "do not fit" in msg for msg in reasons6)
+
+    # 7. MCU-READY pass case
+    r7, s7, reasons7, res_h7, readme7 = _run_case(
+        "cmsis_ready",
+        build_cmsis_nn_optimized_int8_bytes(),
+        target_names=["cortex_m7_512k"],
+    )
+    assert r7 is True
+    assert s7 == "MCU-READY"
+    assert any("supported by TFLite Micro" in msg and "cortex_m7_512k" in msg for msg in reasons7)
+    assert "WARNING: NOT MCU-READY" not in res_h7
+    assert "WARNING: NOT MCU-READY" not in readme7

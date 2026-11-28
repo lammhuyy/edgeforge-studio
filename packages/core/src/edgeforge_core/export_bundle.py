@@ -102,6 +102,13 @@ def write_export_bundle(
         timestamp_utc=timestamp_utc,
         verify_round_trip=verify_round_trip,
     )
+    resolved_out = out_zip_path.resolve()
+    store_zip_path = (bundle_dir / "bundle.zip").resolve()
+    if resolved_out != store_zip_path:
+        if resolved_out.is_dir():
+            raise IsADirectoryError(f"Output path points to a directory: {resolved_out}")
+        atomic_write_bytes(resolved_out, zip_bytes)
+
     bundle_dir.mkdir(parents=True, exist_ok=True)
     written: dict[str, Path] = {}
     for entry_name, entry_bytes in files.to_archive_entries():
@@ -109,11 +116,8 @@ def write_export_bundle(
         atomic_write_bytes(dest, entry_bytes)
         written[entry_name] = dest
 
-    store_zip_path = bundle_dir / "bundle.zip"
-    atomic_write_bytes(store_zip_path, zip_bytes)
-    written["bundle.zip"] = store_zip_path
+    store_zip_dest = bundle_dir / "bundle.zip"
+    atomic_write_bytes(store_zip_dest, zip_bytes)
+    written["bundle.zip"] = store_zip_dest
 
-    resolved_out = out_zip_path.resolve()
-    if resolved_out != store_zip_path.resolve():
-        atomic_write_bytes(resolved_out, zip_bytes)
     return zip_bytes, compute_bytes_sha256(zip_bytes), written

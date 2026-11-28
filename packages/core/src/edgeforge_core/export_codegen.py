@@ -208,7 +208,10 @@ def _collect_resolver_ops(
                 seen_methods.add(op.resolver_method)
                 supported_methods.append(op.resolver_method)
         else:
-            label = op.custom_op_name or op.builtin_code
+            if op.builtin_code == "CUSTOM" and op.custom_op_name:
+                label = f"CUSTOM ({op.custom_op_name})"
+            else:
+                label = op.custom_op_name or op.builtin_code
             if label not in seen_unsupported:
                 seen_unsupported.add(label)
                 unsupported_labels.append(label)
@@ -383,6 +386,18 @@ def render_readme_integration_md(metadata: ModelMetadataReport) -> str:
         f"**Status: {status_badge}**",
         "",
     ]
+
+    if not metadata.mcu_ready:
+        lines.extend(
+            [
+                (
+                    "> **WARNING: NOT MCU-READY** — This bundle is exported for inspection or "
+                    "custom-kernel prototyping only and cannot be deployed directly to TFLite "
+                    "Micro until every blocking issue below is resolved."
+                ),
+                "",
+            ]
+        )
 
     for reason in metadata.mcu_ready_reasons:
         lines.append(f"- {reason}")

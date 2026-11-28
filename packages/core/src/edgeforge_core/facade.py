@@ -13,7 +13,11 @@ from typing import Any
 from pydantic import ValidationError
 
 from edgeforge_core import __version__ as CORE_VERSION
-from edgeforge_core.errors import EdgeForgeConvertError, build_stage_failure_error
+from edgeforge_core.errors import (
+    EdgeForgeConvertError,
+    ExportCliEnvelope,
+    build_stage_failure_error,
+)
 from edgeforge_core.manifest import list_zoo_manifests
 from edgeforge_core.provenance import (
     PACKAGE_ROOT,
@@ -24,6 +28,7 @@ from edgeforge_core.provenance import (
 )
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.evaluate import run_evaluate_stage
+from edgeforge_core.stages.export import run_export_stage
 from edgeforge_core.stages.profile import VALID_PROFILE_VARIANTS, run_profile_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 from edgeforge_core.stages.runner import resolve_worker_python
@@ -35,6 +40,8 @@ def run_stage(
     *,
     run_id: str | None = None,
     modes: list[str] | None = None,
+    mode: str | None = None,
+    out_path: Path | None = None,
     targets: list[str] | None = None,
     targets_root: Path | None = None,
     reserved_sram_pct: float | None = None,
@@ -113,11 +120,47 @@ def run_stage(
         )
         return p_envelope.model_dump(mode="json")
 
+    if stage == "export":
+        effective_mode = mode or variant
+        if not run_id or not effective_mode:
+            missing = []
+            if not run_id:
+                missing.append("run_id")
+            if not effective_mode:
+                missing.append("mode")
+            err = build_stage_failure_error(
+                stage="export",
+                message=f"Export stage requires {', '.join(missing)}.",
+                remediation="Pass both `run_id` and `mode` (or `variant`) to run_stage('export').",
+            )
+            return ExportCliEnvelope(ok=False, data=None, error=err).model_dump(mode="json")
+        art_root = (
+            artifacts_root or ((workspace_root or PACKAGE_ROOT).resolve() / "artifacts")
+        ).resolve()
+        effective_out = (
+            out_path
+            if out_path is not None
+            else (art_root / model_id / run_id / "export" / effective_mode / "bundle.zip")
+        )
+        ex_envelope = run_export_stage(
+            model_id,
+            run_id=run_id,
+            mode=effective_mode,
+            out_path=effective_out,
+            force=force,
+            workspace_root=workspace_root,
+            zoo_root=zoo_root,
+            artifacts_root=artifacts_root,
+            toolchain_lock_path=toolchain_lock_path,
+            ops_catalog_path=ops_catalog_path,
+        )
+        return ex_envelope.model_dump(mode="json")
+
     err = build_stage_failure_error(
         stage="convert",
         message=f"Unsupported or unimplemented stage {stage!r}.",
         remediation=(
-            "Supported stages are 'convert', 'quantize', 'evaluate', and 'profile'; "
+            "Supported stages are 'convert', 'quantize', 'evaluate', 'profile', and 'export'; "
             "downstream stages are implemented in subsequent features."
         ),
     )

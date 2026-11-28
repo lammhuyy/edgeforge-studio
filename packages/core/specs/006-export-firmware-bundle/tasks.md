@@ -102,14 +102,14 @@ description: "Actionable, dependency-ordered task list for Firmware-Ready Bundle
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T019 [P] [US3] Add unit tests covering `evaluate_mcu_readiness` for `UNSUPPORTED` builtin ops, `CUSTOM` ops, `UNKNOWN` ops, dynamic-shape tensors, 64-bit tensors, all-`DOES_NOT_FIT` target verdicts, and `MCU-READY` pass cases in `tests/unit/test_export_metadata.py`
-- [ ] T020 [P] [US3] Write integration tests exporting an `UNSUPPORTED`-op variant end-to-end and asserting all 5 files exist, `g++` compile and round-trip pass, `model_metadata.json` passes contract schema with `mcu_ready: false` and op-specific reasons, and `README_integration.md`, `model_ops_resolver.h`, and CLI output display `NOT MCU-READY` in `tests/integration/test_export_stage.py`
+- [X] T019 [P] [US3] Add unit tests covering `evaluate_mcu_readiness` for `UNSUPPORTED` builtin ops, `CUSTOM` ops, `UNKNOWN` ops, dynamic-shape tensors, 64-bit tensors, all-`DOES_NOT_FIT` target verdicts, and `MCU-READY` pass cases in `tests/unit/test_export_metadata.py`
+- [X] T020 [P] [US3] Write integration tests exporting an `UNSUPPORTED`-op variant end-to-end and asserting all 5 files exist, `g++` compile and round-trip pass, `model_metadata.json` passes contract schema with `mcu_ready: false` and op-specific reasons, and `README_integration.md`, `model_ops_resolver.h`, and CLI output display `NOT MCU-READY` in `tests/integration/test_export_stage.py`
 
 ### Implementation for User Story 3
 
-- [ ] T021 [US3] Implement `evaluate_mcu_readiness` in `src/edgeforge_core/export_metadata.py` enforcing the invariant that any `UNSUPPORTED`/`UNKNOWN` op or blocking static hazard unconditionally sets `mcu_ready=False`, `mcu_ready_status="NOT MCU-READY"`, and populated `mcu_ready_reasons`
-- [ ] T022 [P] [US3] Update `render_ops_resolver_h` and `render_readme_integration_md` in `src/edgeforge_core/export_codegen.py` to emit prominent `NOT MCU-READY` banners with reasons and commented-out unsupported op annotations (never emitting nonexistent `Add*()` calls)
-- [ ] T023 [US3] Update human-readable CLI output in `src/edgeforge_core/cli.py` to prominently display `MCU-READY` vs `NOT MCU-READY` with each reason listed clearly
+- [X] T021 [US3] Implement `evaluate_mcu_readiness` in `src/edgeforge_core/export_metadata.py` enforcing the invariant that any `UNSUPPORTED`/`UNKNOWN` op or blocking static hazard unconditionally sets `mcu_ready=False`, `mcu_ready_status="NOT MCU-READY"`, and populated `mcu_ready_reasons`
+- [X] T022 [P] [US3] Update `render_ops_resolver_h` and `render_readme_integration_md` in `src/edgeforge_core/export_codegen.py` to emit prominent `NOT MCU-READY` banners with reasons and commented-out unsupported op annotations (never emitting nonexistent `Add*()` calls)
+- [X] T023 [US3] Update human-readable CLI output in `src/edgeforge_core/cli.py` to prominently display `MCU-READY` vs `NOT MCU-READY` with each reason listed clearly
 
 **Checkpoint**: User Stories 1, 2, and 3 all pass independently with zero false-positive MCU-ready labels.
 
@@ -125,15 +125,15 @@ description: "Actionable, dependency-ordered task list for Firmware-Ready Bundle
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T024 [P] [US4] Extend `tests/contract/test_core_facade_contract.py` with producer contract tests for `run_stage(..., "export", ...)` and `edgeforge export --json` (both `MCU-READY`, `NOT MCU-READY`, and structured error envelopes) against `../../contracts/core-facade/schemas/cli-export.schema.json`
-- [ ] T025 [P] [US4] Extend `tests/contract/test_run_record_contract.py` to validate `export/manifest.json` against `../../contracts/run-record/schemas/manifest.schema.json`
-- [ ] T026 [P] [US4] Add integration tests in `tests/integration/test_export_stage.py` for atomic write fault injection (simulated mid-write error leaving zero partial `.zip` or store files), input-hash resumability vs `--force`, and actionable structured errors (unknown `--run`, missing `--mode`, missing `profile.json`, unwritable `--out`) with zero raw tracebacks
+- [X] T024 [P] [US4] Extend `tests/contract/test_core_facade_contract.py` with producer contract tests for `run_stage(..., "export", ...)` and `edgeforge export --json` (both `MCU-READY`, `NOT MCU-READY`, and structured error envelopes) against `../../contracts/core-facade/schemas/cli-export.schema.json`
+- [X] T025 [P] [US4] Extend `tests/contract/test_run_record_contract.py` to validate `export/manifest.json` against `../../contracts/run-record/schemas/manifest.schema.json`
+- [X] T026 [P] [US4] Add integration tests in `tests/integration/test_export_stage.py` for atomic write fault injection (simulated mid-write error leaving zero partial `.zip` or store files), input-hash resumability vs `--force`, and actionable structured errors (unknown `--run`, missing `--mode`, missing `profile.json`, unwritable `--out`) with zero raw tracebacks
 
 ### Implementation for User Story 4
 
-- [ ] T027 [US4] Complete CAS persistence, `export/manifest.json` provenance writing (with per-stage wall-clock timing and `rerun_comparison`), input-hash stage caching with `--force` override, and structured `EdgeForgeConvertError` error handling in `src/edgeforge_core/stages/export.py`
-- [ ] T028 [P] [US4] Wire `stage == "export"` into `run_stage()` in `src/edgeforge_core/facade.py` (accepting `run_id`, `mode`, `out_path`, `force`, `workspace_root`, `zoo_root`, `artifacts_root`, `toolchain_lock_path`)
-- [ ] T029 [US4] Add `--json`, `--force`, `--zoo-dir`, `--artifacts-dir`, and `--workspace-dir` options and JSON/error rendering to `edgeforge export` in `src/edgeforge_core/cli.py`
+- [X] T027 [US4] Complete CAS persistence, `export/manifest.json` provenance writing (with per-stage wall-clock timing and `rerun_comparison`), input-hash stage caching with `--force` override, and structured `EdgeForgeConvertError` error handling in `src/edgeforge_core/stages/export.py`
+- [X] T028 [P] [US4] Wire `stage == "export"` into `run_stage()` in `src/edgeforge_core/facade.py` (accepting `run_id`, `mode`, `out_path`, `force`, `workspace_root`, `zoo_root`, `artifacts_root`, `toolchain_lock_path`)
+- [X] T029 [US4] Add `--json`, `--force`, `--zoo-dir`, `--artifacts-dir`, and `--workspace-dir` options and JSON/error rendering to `edgeforge export` in `src/edgeforge_core/cli.py`
 
 **Checkpoint**: All 4 user stories are complete, contract-validated, atomic, and independently testable.
 

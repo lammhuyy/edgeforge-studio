@@ -14,8 +14,16 @@ from edgeforge_core.cli import invoke_cli
 from edgeforge_core.errors import EdgeForgeConvertError
 from edgeforge_core.facade import doctor, get_evaluation, get_profile, list_models, run_stage
 from edgeforge_core.ops_compat import load_tflm_ops_catalog
+from edgeforge_core.provenance import (
+    ArtifactDigest,
+    GitProvenance,
+    QuantizedVariantRecord,
+    RunStageManifest,
+    utc_now_iso,
+)
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
+from edgeforge_core.store import atomic_write_bytes, atomic_write_json, compute_bytes_sha256
 from tests.conftest import (
     TinyCnnEvaluateWorkspace,
     TinyCnnQuantizeWorkspace,
@@ -24,7 +32,9 @@ from tests.conftest import (
     write_test_manifest,
 )
 from tests.fixtures.tflite_graphs import (
+    build_cmsis_nn_optimized_int8_bytes,
     build_cnn_with_options_and_optional_bias_bytes,
+    build_unsupported_builtin_op_bytes,
     write_tflite_fixture,
 )
 
@@ -592,4 +602,206 @@ def test_facade_and_cli_profile_match_core_facade_schema(
     )
     assert bad_payload["ok"] is False
     assert bad_payload["error"]["stage"] == "profile"
+    assert "Traceback" not in bad_payload["error"]["log_excerpt"]
+
+
+def _seed_quantized_and_profiled_run(
+    base_dir: Path,
+    *,
+    model_id: str,
+    run_id: str,
+    tflite_bytes: bytes,
+) -> tuple[Path, Path, Path]:
+    ws_root = base_dir / "ws"
+    zoo_dir = ws_root / "zoo" / "models"
+    art_dir = ws_root / "artifacts"
+    weights_path = ws_root / "weights" / f"{model_id}.pt"
+    weights_path.parent.mkdir(parents=True, exist_ok=True)
+    weights_path.write_bytes(b"weights")
+
+    write_test_manifest(
+        zoo_dir=zoo_dir,
+        model_id=model_id,
+        entrypoint="tests.fixtures.tiny_cnn",
+        weights_path=weights_path,
+        default_modes=["int8_full"],
+    )
+    tflite_rel = f"artifacts/{model_id}/{run_id}/quantize/int8_full.tflite"
+    atomic_write_bytes(ws_root / tflite_rel, tflite_bytes)
+    sha256 = compute_bytes_sha256(tflite_bytes)
+    q_manifest = RunStageManifest(
+        schema_version="1.2.0",
+        model_id=model_id,
+        run_id=run_id,
+        stage="quantize",
+        inputs=[
+            ArtifactDigest(
+                name="fp32_tflite",
+                path_rel=f"artifacts/{model_id}/{run_id}/convert/model_fp32.tflite",
+                sha256=sha256,
+                size_bytes=len(tflite_bytes),
+            )
+        ],
+        outputs=[
+            ArtifactDigest(
+                name="int8_full_tflite",
+                path_rel=tflite_rel,
+                sha256=sha256,
+                size_bytes=len(tflite_bytes),
+            )
+        ],
+        tool_versions={"edgeforge_core": "0.1.0"},
+        parameters={"modes": ["int8_full"]},
+        seed=42,
+        git=GitProvenance(commit_sha="a" * 40, dirty=False),
+        timestamp_utc=utc_now_iso(),
+        duration_sec=0.01,
+        variants=[
+            QuantizedVariantRecord(
+                variant="int8_full",
+                tflite_path_rel=tflite_rel,
+                model_sha256=sha256,
+                file_size_bytes=len(tflite_bytes),
+                compression_ratio=1.0,
+                mcu_deployable=True,
+                mcu_deployable_reason="Synthetic contract fixture",
+                io_type="int8",
+            )
+        ],
+    )
+    atomic_write_json(
+        art_dir / model_id / run_id / "quantize" / "manifest.json",
+        q_manifest.model_dump(mode="json"),
+    )
+    prof_payload = run_stage(
+        model_id,
+        "profile",
+        run_id=run_id,
+        variant="int8_full",
+        targets=["cortex_m7_512k"],
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=art_dir,
+    )
+    assert prof_payload["ok"] is True, prof_payload["error"]
+    return ws_root, zoo_dir, art_dir
+
+
+def test_facade_and_cli_export_match_core_facade_schema(
+    tmp_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """run_stage('export') and `edgeforge export --json` conform to cli-export.schema.json."""
+    # 1) MCU-READY export via Python facade
+    ws_ready, zoo_ready, art_ready = _seed_quantized_and_profiled_run(
+        tmp_path / "ready",
+        model_id="tiny_ready",
+        run_id="run_exp_ready_001",
+        tflite_bytes=build_cmsis_nn_optimized_int8_bytes(),
+    )
+    ready_out = tmp_path / "ready_bundle.zip"
+    facade_ready = run_stage(
+        "tiny_ready",
+        "export",
+        run_id="run_exp_ready_001",
+        mode="int8_full",
+        out_path=ready_out,
+        workspace_root=ws_ready,
+        zoo_root=zoo_ready,
+        artifacts_root=art_ready,
+    )
+    validate_against_contract_schema(
+        facade_ready,
+        "core-facade/schemas/cli-export.schema.json",
+        contracts_registry,
+    )
+    validate_against_contract_schema(
+        facade_ready["data"]["metadata"],
+        "model-metadata/schemas/model-metadata.schema.json",
+        contracts_registry,
+    )
+    assert facade_ready["ok"] is True
+    assert facade_ready["error"] is None
+    assert facade_ready["data"]["metadata"]["mcu_ready"] is True
+    assert ready_out.is_file()
+
+    # 2) NOT MCU-READY export via CLI --json
+    ws_unsup, zoo_unsup, art_unsup = _seed_quantized_and_profiled_run(
+        tmp_path / "unsup",
+        model_id="tiny_unsup",
+        run_id="run_exp_unsup_001",
+        tflite_bytes=build_unsupported_builtin_op_bytes(),
+    )
+    unsup_out = tmp_path / "unsup_bundle.zip"
+    code, stdout, stderr = invoke_cli(
+        [
+            "export",
+            "tiny_unsup",
+            "--run",
+            "run_exp_unsup_001",
+            "--mode",
+            "int8_full",
+            "--out",
+            str(unsup_out),
+            "--zoo-dir",
+            str(zoo_unsup),
+            "--artifacts-dir",
+            str(art_unsup),
+            "--workspace-dir",
+            str(ws_unsup),
+            "--json",
+        ]
+    )
+    assert code == 0, stderr
+    assert stderr == ""
+    cli_unsup = json.loads(stdout)
+    validate_against_contract_schema(
+        cli_unsup,
+        "core-facade/schemas/cli-export.schema.json",
+        contracts_registry,
+    )
+    validate_against_contract_schema(
+        cli_unsup["data"]["metadata"],
+        "model-metadata/schemas/model-metadata.schema.json",
+        contracts_registry,
+    )
+    assert cli_unsup["ok"] is True
+    assert cli_unsup["data"]["metadata"]["mcu_ready"] is False
+    assert len(cli_unsup["data"]["metadata"]["mcu_ready_reasons"]) >= 1
+
+    # 3) Structured error envelope via CLI --json
+    bad_code, bad_stdout, _ = invoke_cli(
+        [
+            "export",
+            "tiny_ready",
+            "--run",
+            "run_missing_999",
+            "--mode",
+            "int8_full",
+            "--out",
+            str(tmp_path / "missing.zip"),
+            "--zoo-dir",
+            str(zoo_ready),
+            "--artifacts-dir",
+            str(art_ready),
+            "--workspace-dir",
+            str(ws_ready),
+            "--json",
+        ]
+    )
+    assert bad_code == 1
+    bad_payload = json.loads(bad_stdout)
+    validate_against_contract_schema(
+        bad_payload,
+        "core-facade/schemas/cli-export.schema.json",
+        contracts_registry,
+    )
+    validate_against_contract_schema(
+        bad_payload["error"],
+        "core-facade/schemas/structured-error.schema.json",
+        contracts_registry,
+    )
+    assert bad_payload["ok"] is False
+    assert bad_payload["data"] is None
+    assert bad_payload["error"]["stage"] == "export"
     assert "Traceback" not in bad_payload["error"]["log_excerpt"]

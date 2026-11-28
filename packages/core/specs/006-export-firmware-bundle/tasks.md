@@ -55,16 +55,16 @@ description: "Actionable, dependency-ordered task list for Firmware-Ready Bundle
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T008 [P] [US1] Write unit tests for `build_model_metadata`, tensor I/O quantization extraction, manifest preprocessing/label mapping, segregated arena/Flash estimates, and `model_ops_resolver.h` + `README_integration.md` generation in `tests/unit/test_export_metadata.py`
-- [ ] T009 [P] [US1] Write contract tests validating emitted `model_metadata.json` (and root valid/invalid fixtures) against `../../contracts/model-metadata/schemas/model-metadata.schema.json` in `tests/contract/test_model_metadata_contract.py`
+- [X] T008 [P] [US1] Write unit tests for `build_model_metadata`, tensor I/O quantization extraction, manifest preprocessing/label mapping, segregated arena/Flash estimates, and `model_ops_resolver.h` + `README_integration.md` generation in `tests/unit/test_export_metadata.py`
+- [X] T009 [P] [US1] Write contract tests validating emitted `model_metadata.json` (and root valid/invalid fixtures) against `../../contracts/model-metadata/schemas/model-metadata.schema.json` in `tests/contract/test_model_metadata_contract.py`
 
 ### Implementation for User Story 1
 
-- [ ] T010 [US1] Implement `build_model_metadata` (combining `TfliteModelInspection`, `ProfileReport`, `ZooModelManifest`, and `TflmOpsCatalog` with zero TensorFlow imports) in `src/edgeforge_core/export_metadata.py`
-- [ ] T011 [P] [US1] Implement data-driven `render_ops_resolver_h` (using `TflmOpsCatalog.tflm_supported_ops[op].resolver_method` and exact `MicroMutableOpResolver<N>` count, with `<1>` safe floor for zero-op models) and `render_readme_integration_md` (arena allocation with estimate disclaimer, interpreter setup, and real input scale/zero-point quantization or float-input snippet) in `src/edgeforge_core/export_codegen.py`
-- [ ] T012 [US1] Implement `build_deterministic_zip` and `write_export_bundle` (packing all 6 physical files / 5 logical deliverables in sorted order using stdlib `zipfile` and `atomic_write_bytes`) in `src/edgeforge_core/export_bundle.py`
-- [ ] T013 [US1] Implement core `run_export_stage` artifact resolution (loading `ZooModelManifest`, verifying `.tflite` digest from `quantize`/`convert` stage manifest, loading `ProfileReport` from `profile` stage, invoking metadata + codegen + bundle writers) in `src/edgeforge_core/stages/export.py`
-- [ ] T014 [US1] Add `edgeforge export <model_id> --run <run_id> --mode <mode> --out <path>` command and human-readable summary renderer in `src/edgeforge_core/cli.py`
+- [X] T010 [US1] Implement `build_model_metadata` (combining `TfliteModelInspection`, `ProfileReport`, `ZooModelManifest`, and `TflmOpsCatalog` with zero TensorFlow imports) in `src/edgeforge_core/export_metadata.py`
+- [X] T011 [P] [US1] Implement data-driven `render_ops_resolver_h` (using `TflmOpsCatalog.tflm_supported_ops[op].resolver_method` and exact `MicroMutableOpResolver<N>` count, with `<1>` safe floor for zero-op models) and `render_readme_integration_md` (arena allocation with estimate disclaimer, interpreter setup, and real input scale/zero-point quantization or float-input snippet) in `src/edgeforge_core/export_codegen.py`
+- [X] T012 [US1] Implement `build_deterministic_zip` and `write_export_bundle` (packing all 6 physical files / 5 logical deliverables in sorted order using stdlib `zipfile` and `atomic_write_bytes`) in `src/edgeforge_core/export_bundle.py`
+- [X] T013 [US1] Implement core `run_export_stage` artifact resolution (loading `ZooModelManifest`, verifying `.tflite` digest from `quantize`/`convert` stage manifest, loading `ProfileReport` from `profile` stage, invoking metadata + codegen + bundle writers) in `src/edgeforge_core/stages/export.py`
+- [X] T014 [US1] Add `edgeforge export <model_id> --run <run_id> --mode <mode> --out <path>` command and human-readable summary renderer in `src/edgeforge_core/cli.py`
 
 **Checkpoint**: User Story 1 is independently functional and testable (MVP deliverable).
 
@@ -80,13 +80,13 @@ description: "Actionable, dependency-ordered task list for Firmware-Ready Bundle
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T015 [P] [US2] Write unit tests for `render_model_data_h`, `render_model_data_cc`, `parse_c_array_bytes` byte-exact round-trip fidelity, symbol sanitization (hyphens/leading digits), header provenance comments, GCC/Keil/IAR `MODEL_DATA_SECTION` guards, and export idempotency in `tests/unit/test_export_codegen.py`
-- [ ] T016 [P] [US2] Write compile tests invoking `g++` (`-std=c++17 -Wall -Wextra -Werror`, explicit arg list with `shell=False`) on `model_data.cc`/`model_data.h`, a C++ runtime harness verifying `alignas(16)` pointer alignment and `<name>_len`, `-DMODEL_DATA_SECTION` override, `model_ops_resolver.h` syntax check against a minimal TFLM mock header, plus an optional `@pytest.mark.arm_compile` test invoking `arm-none-eabi-gcc -mcpu=cortex-m4` (auto-skipped when absent) in `tests/unit/test_export_compile.py`
+- [X] T015 [P] [US2] Write unit tests for `render_model_data_h`, `render_model_data_cc`, `parse_c_array_bytes` byte-exact round-trip fidelity, symbol sanitization (hyphens/leading digits), header provenance comments, GCC/Keil/IAR `MODEL_DATA_SECTION` guards, and export idempotency in `tests/unit/test_export_codegen.py`
+- [X] T016 [P] [US2] Write compile tests invoking `g++` (`-std=c++17 -Wall -Wextra -Werror`, explicit arg list with `shell=False`) on `model_data.cc`/`model_data.h`, a C++ runtime harness verifying `alignas(16)` pointer alignment and `<name>_len`, `-DMODEL_DATA_SECTION` override, `model_ops_resolver.h` syntax check against a minimal TFLM mock header, plus an optional `@pytest.mark.arm_compile` test invoking `arm-none-eabi-gcc -mcpu=cortex-m4` (auto-skipped when absent) in `tests/unit/test_export_compile.py`
 
 ### Implementation for User Story 2
 
-- [ ] T017 [US2] Implement `render_model_data_h`, `render_model_data_cc` (`alignas(16)`, `MODEL_DATA_SECTION` GCC/Keil/IAR macro hooks, include guards, `extern "C"`, generated-file header comment with tool version/model SHA-256/deterministic run date, 12-bytes-per-line hex array, `const unsigned int <name>_len`), and `parse_c_array_bytes` in `src/edgeforge_core/export_codegen.py`
-- [ ] T018 [US2] Enforce deterministic `ZipInfo` timestamps (sourced from run `timestamp_utc`, clamped `>= 1980-01-01`), fixed POSIX permissions, sorted archive entries, and internal round-trip byte verification guard in `src/edgeforge_core/export_bundle.py`
+- [X] T017 [US2] Implement `render_model_data_h`, `render_model_data_cc` (`alignas(16)`, `MODEL_DATA_SECTION` GCC/Keil/IAR macro hooks, include guards, `extern "C"`, generated-file header comment with tool version/model SHA-256/deterministic run date, 12-bytes-per-line hex array, `const unsigned int <name>_len`), and `parse_c_array_bytes` in `src/edgeforge_core/export_codegen.py`
+- [X] T018 [US2] Enforce deterministic `ZipInfo` timestamps (sourced from run `timestamp_utc`, clamped `>= 1980-01-01`), fixed POSIX permissions, sorted archive entries, and internal round-trip byte verification guard in `src/edgeforge_core/export_bundle.py`
 
 **Checkpoint**: User Stories 1 and 2 pass all compile, round-trip, and idempotency checks.
 

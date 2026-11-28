@@ -19,6 +19,7 @@ from edgeforge_core.profile_report import format_profile_summary
 from edgeforge_core.provenance import EvaluationReport, ProfileReport
 from edgeforge_core.stages.convert import run_convert_stage
 from edgeforge_core.stages.evaluate import run_evaluate_stage
+from edgeforge_core.stages.export import run_export_stage
 from edgeforge_core.stages.profile import run_profile_stage
 from edgeforge_core.stages.quantize import run_quantize_stage
 
@@ -373,6 +374,87 @@ def profile_cmd(
         artifacts_root=artifacts_dir,
     )
     code = _render_profile_result(env.model_dump(mode="json"), json_mode=json_mode)
+    raise typer.Exit(code=code)
+
+
+def _render_export_result(envelope: dict[str, Any], *, json_mode: bool) -> int:
+    if json_mode:
+        sys.stdout.write(json.dumps(envelope) + "\n")
+        return 0 if envelope.get("ok") else 1
+
+    if envelope.get("ok"):
+        data = envelope["data"]
+        meta = data["metadata"]
+        readiness = "MCU-READY" if meta["mcu_ready"] else "NOT MCU-READY"
+        sys.stdout.write(
+            f"Exported {meta['model_id']} ({meta['variant']}, run_id={meta['run_id']})\n"
+            f"  MCU Readiness: {readiness}\n"
+        )
+        for reason in meta.get("mcu_ready_reasons", []):
+            sys.stdout.write(f"    - {reason}\n")
+        bundle_sha = str(data.get("bundle_sha256") or "")[:12]
+        sys.stdout.write(
+            f"  Bundle: {data.get('out_path', data['bundle_dir_rel'])} "
+            f"(sha256={bundle_sha}..., {data.get('bundle_size_bytes', 0)} B)\n"
+        )
+        for fname in data.get("files", []):
+            sys.stdout.write(f"    * {fname}\n")
+        return 0
+
+    err = envelope["error"]
+    sys.stderr.write(
+        f"ERROR [{err['stage']}] {err['message']}\n"
+        f"  Op: {err['op_name_if_known']}\n"
+        f"  Remediation: {err['remediation']}\n"
+    )
+    if err.get("log_excerpt"):
+        sys.stderr.write(f"  Log Excerpt:\n{err['log_excerpt']}\n")
+    return 1
+
+
+@app.command("export")
+def export_cmd(
+    model_id: Annotated[str, typer.Argument(help="Zoo model identifier")],
+    run_id: Annotated[
+        str,
+        typer.Option("--run", "--run-id", help="Source pipeline run identifier"),
+    ],
+    mode: Annotated[
+        str,
+        typer.Option(
+            "--mode",
+            help="Export variant mode (fp32, fp16, int8_dynamic, int8_full, int8_full_floatio)",
+        ),
+    ],
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Destination firmware bundle .zip path"),
+    ],
+    force: Annotated[bool, typer.Option("--force", help="Recompute export ignoring cache")] = False,
+    json_mode: Annotated[bool, typer.Option("--json", help="Emit core-facade JSON")] = False,
+    zoo_dir: Annotated[
+        Path | None, typer.Option("--zoo-dir", help="Override zoo/models directory")
+    ] = None,
+    artifacts_dir: Annotated[
+        Path | None,
+        typer.Option("--artifacts-dir", help="Override artifacts directory"),
+    ] = None,
+    workspace_dir: Annotated[
+        Path | None, typer.Option("--workspace-dir", help="Override workspace root")
+    ] = None,
+) -> None:
+    """Export a firmware-ready .zip bundle with compile-tested C array and metadata."""
+    env = run_export_stage(
+        model_id,
+        run_id=run_id,
+        mode=mode,
+        out_path=out,
+        force=force,
+        workspace_root=workspace_dir,
+        zoo_root=zoo_dir,
+        artifacts_root=artifacts_dir,
+    )
+    code = _render_export_result(env.model_dump(mode="json"), json_mode=json_mode)
     raise typer.Exit(code=code)
 
 

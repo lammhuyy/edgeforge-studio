@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from io import BytesIO
+from pathlib import Path
+
+from edgeforge_core.export_codegen import parse_c_array_bytes
+from edgeforge_core.store import atomic_write_bytes, compute_bytes_sha256
 
 _ZIP_MIN_DATETIME: tuple[int, int, int, int, int, int] = (1980, 1, 1, 0, 0, 0)
 _ZIP_MAX_YEAR = 2107
@@ -54,3 +60,60 @@ def parse_deterministic_zip_datetime(
     # DOS ZIP timestamps have 2-second granularity; round down to even second for determinism.
     even_second = dt_utc.second - (dt_utc.second % 2)
     return (dt_utc.year, dt_utc.month, dt_utc.day, dt_utc.hour, dt_utc.minute, even_second)
+
+
+def build_deterministic_zip(
+    files: ExportBundleFiles,
+    *,
+    timestamp_utc: str | None = None,
+    verify_round_trip: bool = True,
+) -> bytes:
+    """Build a deterministic, byte-identical ZIP archive from ExportBundleFiles."""
+    if verify_round_trip:
+        _, parsed_bytes, parsed_len = parse_c_array_bytes(files.model_data_cc)
+        if parsed_len != len(files.tflite_bytes) or parsed_bytes != files.tflite_bytes:
+            raise ValueError(
+                "C-array round-trip verification failed: model_data.cc bytes do not match "
+                f"{files.tflite_filename}"
+            )
+
+    zip_dt = parse_deterministic_zip_datetime(timestamp_utc)
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for entry_name, entry_bytes in files.to_archive_entries():
+            info = zipfile.ZipInfo(filename=entry_name, date_time=zip_dt)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            zf.writestr(info, entry_bytes)
+    return buf.getvalue()
+
+
+def write_export_bundle(
+    files: ExportBundleFiles,
+    *,
+    bundle_dir: Path,
+    out_zip_path: Path,
+    timestamp_utc: str | None = None,
+    verify_round_trip: bool = True,
+) -> tuple[bytes, str, dict[str, Path]]:
+    """Atomically write all bundle files, bundle.zip in bundle_dir, and out_zip_path."""
+    zip_bytes = build_deterministic_zip(
+        files,
+        timestamp_utc=timestamp_utc,
+        verify_round_trip=verify_round_trip,
+    )
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+    for entry_name, entry_bytes in files.to_archive_entries():
+        dest = bundle_dir / entry_name
+        atomic_write_bytes(dest, entry_bytes)
+        written[entry_name] = dest
+
+    store_zip_path = bundle_dir / "bundle.zip"
+    atomic_write_bytes(store_zip_path, zip_bytes)
+    written["bundle.zip"] = store_zip_path
+
+    resolved_out = out_zip_path.resolve()
+    if resolved_out != store_zip_path.resolve():
+        atomic_write_bytes(resolved_out, zip_bytes)
+    return zip_bytes, compute_bytes_sha256(zip_bytes), written

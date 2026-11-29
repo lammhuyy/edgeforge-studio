@@ -98,8 +98,99 @@ def format_evaluation_summary(report: EvaluationReport) -> str:
                 f"> **[FALLBACK DATASET]** {dp.fallback_label}",
             ]
         )
+    if dp.is_subset and dp.subset_label:
+        lines.extend(
+            [
+                "",
+                f"> **[SUBSET EVALUATION]** {dp.subset_label}",
+            ]
+        )
 
     src_dev = cl.source_execution_device or "cpu"
+    if report.task == "detection":
+        lines.extend(
+            [
+                "",
+                "## Conversion Loss (Source FP32 vs. CPU TFLite FP32)",
+                "",
+                f"- **Source Framework**: `{cl.source_framework}` (device=`{src_dev}`"
+                + (
+                    f", wall={cl.source_eval_wall_time_sec:.2f}s"
+                    if cl.source_eval_wall_time_sec is not None
+                    else ""
+                )
+                + ")",
+                f"- **Source FP32**: {cl.metric_name} = {cl.source_fp32_value:.2f}%",
+                f"- **TFLite FP32 (CPU)**: {cl.metric_name} = {cl.tflite_fp32_value:.2f}%",
+                f"- **Conversion Drop ({cl.metric_name})**: "
+                f"{cl.absolute_drop_pp:+.4f} pp ({cl.relative_drop_pct:+.2f}% relative)",
+                "",
+                "## Quantization Loss & Variant Comparison (vs. CPU TFLite FP32)",
+                "",
+                "| Variant | mAP@50 (%) | Collapse | Abs Drop (pp) | Rel Drop (%) | "
+                "Size | Compression | Wall (s) | MCU Deployable | Reason |",
+                "|---------|------------|----------|---------------|--------------|"
+                "------|-------------|----------|----------------|--------|",
+            ]
+        )
+        for v in report.variants:
+            mcu_str = "YES" if v.mcu_deployable else "NO"
+            collapse_str = "COLLAPSED" if v.collapse_detected else "OK"
+            map_str = f"{v.metrics.map50:.2f}" if isinstance(v.metrics, DetectionMetrics) else "n/a"
+            lines.append(
+                f"| `{v.variant}` | {map_str} | {collapse_str} | "
+                f"{v.quantization_loss.absolute_drop_pp:+.4f} | "
+                f"{v.quantization_loss.relative_drop_pct:+.2f}% | "
+                f"{format_size_human(v.file_size_bytes)} | {v.compression_ratio:.2f}x | "
+                f"{v.eval_wall_time_sec:.3f} | {mcu_str} | {v.mcu_deployable_reason} |"
+            )
+
+        if any(v.output_tensors for v in report.variants):
+            lines.extend(
+                [
+                    "",
+                    "## Per-Output Quantization & Collapse Diagnostics",
+                    "",
+                    "| Variant | Tensor | Role | Dtype | Scale | ZP | Unique Bins | "
+                    "Max Abs Diff | RMSE | Pearson r | Status |",
+                    "|---------|--------|------|-------|-------|----|-------------|"
+                    "--------------|------|-----------|--------|",
+                ]
+            )
+            for v in report.variants:
+                for ot in v.output_tensors or []:
+                    role_str = ot.role or "n/a"
+                    scale_str = f"{ot.scale:.6g}" if ot.scale is not None else "n/a"
+                    zp_str = str(ot.zero_point) if ot.zero_point is not None else "n/a"
+                    bins_str = (
+                        str(ot.unique_quantized_values)
+                        if ot.unique_quantized_values is not None
+                        else "n/a"
+                    )
+                    max_d_str = f"{ot.max_abs_diff:.6g}" if ot.max_abs_diff is not None else "n/a"
+                    rmse_str = f"{ot.rmse:.6g}" if ot.rmse is not None else "n/a"
+                    r_str = f"{ot.pearson_r:.4f}" if ot.pearson_r is not None else "n/a"
+                    status_str = f"COLLAPSED ({ot.collapse_reason})" if ot.collapsed else "OK"
+                    lines.append(
+                        f"| `{v.variant}` | `{ot.tensor_name}` | `{role_str}` | `{ot.dtype}` | "
+                        f"{scale_str} | {zp_str} | {bins_str} | {max_d_str} | "
+                        f"{rmse_str} | {r_str} | {status_str} |"
+                    )
+
+        if report.recommended_variant is not None:
+            lines.extend(
+                [
+                    "",
+                    "## Recommended Variant",
+                    "",
+                    f"- **Recommended**: `{report.recommended_variant}`",
+                ]
+            )
+            if report.recommended_variant_reason:
+                lines.append(f"- **Reason**: {report.recommended_variant_reason}")
+
+        return "\n".join(lines) + "\n"
+
     src_top5 = (
         f"{cl.source_metrics.top5:.2f}%"
         if isinstance(cl.source_metrics, ClassificationMetrics)
@@ -124,8 +215,7 @@ def format_evaluation_summary(report: EvaluationReport) -> str:
             )
             + ")",
             f"- **Source FP32**: Top-1 = {cl.source_fp32_value:.2f}%, Top-5 = {src_top5}",
-            f"- **TFLite FP32 (CPU)**: Top-1 = {cl.tflite_fp32_value:.2f}%, "
-            f"Top-5 = {fp32_top5}",
+            f"- **TFLite FP32 (CPU)**: Top-1 = {cl.tflite_fp32_value:.2f}%, Top-5 = {fp32_top5}",
             f"- **Conversion Drop ({cl.metric_name})**: "
             f"{cl.absolute_drop_pp:+.4f} pp ({cl.relative_drop_pct:+.2f}% relative)",
             "",

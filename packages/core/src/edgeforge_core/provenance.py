@@ -252,6 +252,7 @@ class QuantizationCheckReport(BaseModel):
     quant_params_valid: bool
     quant_param_violations: list[str]
     float_ops_detected: list[str]
+    flex_ops_detected: list[str] = Field(default_factory=list)
     leak_policy: LeakPolicy
     status: Literal["passed", "flagged", "failed"]
     mcu_deployable: bool

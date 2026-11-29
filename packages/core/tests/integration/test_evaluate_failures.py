@@ -294,13 +294,13 @@ def test_evaluate_missing_or_insufficient_evaluation_dataset(
     _assert_clean_failed_eval_dir(ws.artifacts_dir / ws.model_id / run_id / "evaluate")
 
 
-@pytest.mark.parametrize("task", ["detection", "audio_classification"])
-def test_evaluate_rejects_non_classification_tasks(
+@pytest.mark.parametrize("task", ["audio_classification"])
+def test_evaluate_rejects_unsupported_tasks(
     tmp_path: Path,
     contracts_registry: Registry[Any],
-    task: Literal["detection", "audio_classification"],
+    task: Literal["audio_classification"],
 ) -> None:
-    """Non-classification manifests fail fast with structured stage='evaluate' error."""
+    """Unsupported task manifests fail fast with structured stage='evaluate' error."""
     ws = tmp_path / "workspace"
     zoo_dir = ws / "zoo" / "models"
     artifacts_dir = ws / "artifacts"
@@ -312,7 +312,7 @@ def test_evaluate_rejects_non_classification_tasks(
         encoding="utf-8",
     )
     dataset_root = ws / "datasets" / "unused"
-    model_id = f"non_cls_{task}"
+    model_id = f"unsupported_{task}"
     write_test_manifest(
         zoo_dir=zoo_dir,
         model_id=model_id,
@@ -333,7 +333,54 @@ def test_evaluate_rejects_non_classification_tasks(
     )
     assert env.ok is False and env.error is not None
     assert env.error.stage == "evaluate"
-    assert "classification" in env.error.message.lower()
+    assert "only 'classification' and 'detection' evaluation are supported" in (
+        env.error.message.lower()
+    )
+    assert "Traceback" not in env.error.log_excerpt
+    validate_against_contract_schema(
+        env.model_dump(mode="json"),
+        "core-facade/schemas/cli-evaluate.schema.json",
+        contracts_registry,
+    )
+
+
+def test_evaluate_rejects_incomplete_detection_manifest(
+    tmp_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Detection manifests missing output.tensors/postprocess fail fast with stage='evaluate'."""
+    ws = tmp_path / "workspace"
+    zoo_dir = ws / "zoo" / "models"
+    artifacts_dir = ws / "artifacts"
+    weights_dir = ws / "local_weights"
+    weights_dir.mkdir(parents=True, exist_ok=True)
+    weights_path = weights_dir / "tiny_cnn.json"
+    weights_path.write_text(
+        json.dumps(build_deterministic_tiny_cnn_weights(seed=7), indent=2),
+        encoding="utf-8",
+    )
+    dataset_root = ws / "datasets" / "unused"
+    write_test_manifest(
+        zoo_dir=zoo_dir,
+        model_id="incomplete_det",
+        entrypoint="edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
+        weights_path=weights_path,
+        weights_sha256=compute_sha256(weights_path),
+        task="detection",
+        calibration_path=dataset_root,
+        evaluation_path=dataset_root,
+        metrics=["top1"],
+    )
+
+    env = run_evaluate_stage(
+        "incomplete_det",
+        workspace_root=ws,
+        zoo_root=zoo_dir,
+        artifacts_root=artifacts_dir,
+    )
+    assert env.ok is False and env.error is not None
+    assert env.error.stage == "evaluate"
+    assert "output.tensors" in env.error.message
     assert "Traceback" not in env.error.log_excerpt
     validate_against_contract_schema(
         env.model_dump(mode="json"),

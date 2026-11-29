@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 
 from tests.conftest import PACKAGE_ROOT
@@ -40,12 +41,16 @@ REQUIRED_TF_FREE_QUANTIZE_MODULES = (
     "tflite_flatbuffer.py",
     "calibration.py",
     "quantize_math.py",
+    "quantize_collapse.py",
     "stages/quantize.py",
 )
 
 REQUIRED_TF_FREE_EVALUATE_MODULES = (
     "eval_metrics.py",
     "eval_dataset.py",
+    "detect_dataset.py",
+    "detect_metrics.py",
+    "detect_postprocess.py",
     "stages/evaluate.py",
 )
 
@@ -272,3 +277,19 @@ def test_generate_tflm_ops_script_boundaries_and_strict_typing() -> None:
 
     _assert_subprocess_shell_false(script_path, tree)
     _assert_file_strict_type_annotations(script_path, source, tree)
+
+
+def test_detect_postprocess_imports_strictly_stdlib_and_numpy() -> None:
+    """detect_postprocess.py must import strictly Python stdlib + numpy (zero ML/CV/pydantic)."""
+    assert "ultralytics" in FORBIDDEN_ORCHESTRATOR_ML_MODULES
+    mod_path = SRC_ROOT / "detect_postprocess.py"
+    source = mod_path.read_text(encoding="utf-8")
+    tree = ast.parse(source, filename=str(mod_path))
+    imported = _imported_top_modules(tree)
+    allowed = sys.stdlib_module_names | {"__future__", "numpy"}
+    disallowed = sorted(imported - allowed)
+    assert not disallowed, (
+        f"detect_postprocess.py must import strictly stdlib + numpy, found: {disallowed}"
+    )
+    assert "numpy" in imported
+    _assert_file_strict_type_annotations(mod_path, source, tree)

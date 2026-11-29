@@ -317,6 +317,7 @@ class TfliteModelInspection(BaseModel):
     operators: list[FlatBufferOperatorInfo]
     float_operator_names: list[str]
     internal_float_operator_names: list[str]
+    flex_operator_names: list[str] = Field(default_factory=list)
     has_fp16_weights: bool
     has_quantized_weights: bool
     file_size_bytes: int = 0
@@ -713,6 +714,7 @@ def _inspect_tflite_bytes_impl(data: bytes) -> TfliteModelInspection:
     primary_out_indices: list[int] = []
     float_op_set: set[str] = set()
     internal_float_op_set: set[str] = set()
+    flex_op_set: set[str] = set()
     has_fp16_weights = False
     has_quantized_weights = False
 
@@ -818,6 +820,9 @@ def _inspect_tflite_bytes_impl(data: bytes) -> TfliteModelInspection:
             )
             sg_operators.append(op_info)
 
+            if is_custom and custom_op_name and custom_op_name.startswith("Flex"):
+                flex_op_set.add(custom_op_name)
+
             if has_float:
                 float_op_set.add(opcode_name)
                 is_boundary_input_quant = (
@@ -857,6 +862,7 @@ def _inspect_tflite_bytes_impl(data: bytes) -> TfliteModelInspection:
         operators=all_operators,
         float_operator_names=sorted(float_op_set),
         internal_float_operator_names=sorted(internal_float_op_set),
+        flex_operator_names=sorted(flex_op_set),
         has_fp16_weights=has_fp16_weights,
         has_quantized_weights=has_quantized_weights,
         file_size_bytes=buf_len,
@@ -979,6 +985,7 @@ def verify_quantized_tflite(
             _check_tensor_quant_params(t, violations, required=False)
 
     quant_params_valid = len(violations) == 0
+    flex_ops = insp.flex_operator_names
 
     if not io_dtype_valid or not quant_params_valid:
         reason_parts: list[str] = []
@@ -998,6 +1005,7 @@ def verify_quantized_tflite(
             quant_params_valid=quant_params_valid,
             quant_param_violations=violations,
             float_ops_detected=insp.float_operator_names,
+            flex_ops_detected=flex_ops,
             leak_policy=leak_policy,
             status="failed",
             mcu_deployable=False,
@@ -1014,6 +1022,7 @@ def verify_quantized_tflite(
             quant_params_valid=True,
             quant_param_violations=[],
             float_ops_detected=insp.float_operator_names,
+            flex_ops_detected=flex_ops,
             leak_policy=leak_policy,
             status="passed",
             mcu_deployable=False,
@@ -1032,6 +1041,7 @@ def verify_quantized_tflite(
             quant_params_valid=True,
             quant_param_violations=[],
             float_ops_detected=insp.float_operator_names,
+            flex_ops_detected=flex_ops,
             leak_policy=leak_policy,
             status="passed",
             mcu_deployable=False,
@@ -1042,8 +1052,13 @@ def verify_quantized_tflite(
 
     if mode == "int8_full_floatio" or (mode == "int8_full" and expected_io == "float32"):
         leaked_internal = insp.internal_float_operator_names
-        if leaked_internal:
+        if leaked_internal or flex_ops:
             status: str = "failed" if leak_policy == "fail" else "flagged"
+            reasons_fi: list[str] = []
+            if leaked_internal:
+                reasons_fi.append(f"contains internal float ops: {', '.join(leaked_internal)}")
+            if flex_ops:
+                reasons_fi.append(f"contains Flex ops: {', '.join(flex_ops)}")
             return QuantizationCheckReport(
                 mode=mode,
                 expected_io_dtype=expected_io,
@@ -1053,12 +1068,11 @@ def verify_quantized_tflite(
                 quant_params_valid=True,
                 quant_param_violations=[],
                 float_ops_detected=leaked_internal,
+                flex_ops_detected=flex_ops,
                 leak_policy=leak_policy,
                 status="failed" if status == "failed" else "flagged",
                 mcu_deployable=False,
-                mcu_deployable_reason=(
-                    f"contains internal float ops: {', '.join(leaked_internal)}"
-                ),
+                mcu_deployable_reason="; ".join(reasons_fi),
             )
         return QuantizationCheckReport(
             mode=mode,
@@ -1069,6 +1083,7 @@ def verify_quantized_tflite(
             quant_params_valid=True,
             quant_param_violations=[],
             float_ops_detected=[],
+            flex_ops_detected=[],
             leak_policy=leak_policy,
             status="passed",
             mcu_deployable=False,
@@ -1077,7 +1092,12 @@ def verify_quantized_tflite(
 
     # mode == "int8_full" with integer I/O (int8 or uint8)
     leaked_ops = insp.float_operator_names
-    if leaked_ops:
+    if leaked_ops or flex_ops:
+        reasons_int: list[str] = []
+        if leaked_ops:
+            reasons_int.append(f"contains float ops: {', '.join(leaked_ops)}")
+        if flex_ops:
+            reasons_int.append(f"contains Flex ops: {', '.join(flex_ops)}")
         return QuantizationCheckReport(
             mode=mode,
             expected_io_dtype=expected_io,
@@ -1087,10 +1107,11 @@ def verify_quantized_tflite(
             quant_params_valid=True,
             quant_param_violations=[],
             float_ops_detected=leaked_ops,
+            flex_ops_detected=flex_ops,
             leak_policy=leak_policy,
             status="failed" if leak_policy == "fail" else "flagged",
             mcu_deployable=False,
-            mcu_deployable_reason=f"contains float ops: {', '.join(leaked_ops)}",
+            mcu_deployable_reason="; ".join(reasons_int),
         )
 
     reason = "all ops INT8" if expected_io == "int8" else "all ops INT8 (uint8 I/O)"
@@ -1103,6 +1124,7 @@ def verify_quantized_tflite(
         quant_params_valid=True,
         quant_param_violations=[],
         float_ops_detected=[],
+        flex_ops_detected=[],
         leak_policy=leak_policy,
         status="passed",
         mcu_deployable=True,

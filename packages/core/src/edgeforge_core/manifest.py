@@ -314,9 +314,7 @@ class ZooModelManifest(BaseModel):
                 f"must be 1 or match input channels ({channels})"
             )
         if self.output.kind == "yolo_split_norm" and "mAP@50" not in self.metrics:
-            raise ValueError(
-                "metrics must include 'mAP@50' when output.kind is 'yolo_split_norm'"
-            )
+            raise ValueError("metrics must include 'mAP@50' when output.kind is 'yolo_split_norm'")
         return self
 
 

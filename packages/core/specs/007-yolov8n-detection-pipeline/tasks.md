@@ -60,18 +60,18 @@ description: "Actionable, dependency-ordered task list for YOLOv8n Pipeline with
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T013 [P] [US1] Write unit tests for `Yolov8SplitHeadWrapper` normalized two-output shapes (`[1, 4, N]` and `[1, 80, N]`) and deterministic synthetic split-head detection fixtures in `tests/unit/test_yolov8n_wrapper.py`
-- [ ] T014 [P] [US1] Write unit tests verifying `onnx2tf` `download_test_image_data` monkeypatch offline stubbing (zero network calls), SavedModel-only translation + direct `TFLiteConverter`, multi-output tensor matching/layout normalization, and structured converter errors (`op_name_if_known`, bounded log excerpt, remediation) in `tests/unit/test_tf_workers_offline.py`
+- [X] T013 [P] [US1] Write unit tests for `Yolov8SplitHeadWrapper` normalized two-output shapes (`[1, 4, N]` and `[1, 80, N]`) and deterministic synthetic split-head detection fixtures in `tests/unit/test_yolov8n_wrapper.py`
+- [X] T014 [P] [US1] Write unit tests verifying `onnx2tf` `download_test_image_data` monkeypatch offline stubbing (zero network calls), SavedModel-only translation + direct `TFLiteConverter`, multi-output tensor matching/layout normalization, and structured converter errors (`op_name_if_known`, bounded log excerpt, remediation) in `tests/unit/test_tf_workers_offline.py`
 
 ### Implementation for User Story 1
 
-- [ ] T015 [US1] Implement `Yolov8SplitHeadWrapper`, curated `yolov8n_320` PyTorch entrypoint (`CURATED_PYTORCH_ENTRYPOINTS`), and synthetic multi-output detection fixtures (`tiny_det_split_test`, `collapsed_det_test`) in `src/edgeforge_core/zoo/entrypoints.py`
-- [ ] T016 [US1] Update `src/edgeforge_core/workers/torch_export_worker.py` to support named multi-output ONNX export (`output_names=["boxes", "scores"]`, static batch=1 for split detection), per-output ORT parity saving `.npz` references, and synthetic split-detection fixture export
-- [ ] T017 [US1] Update `src/edgeforge_core/workers/tf_convert_worker.py` to stub `onnx2tf.utils.common_functions.download_test_image_data` (and `onnx2tf.onnx2tf` binding) to local seeded data, run `onnx2tf.convert` strictly for ONNX → SavedModel (`output_signaturedefs=True`, `copy_onnx_input_output_names_to_tflite=True`), produce FP32 `.tflite` directly via `tf.lite.TFLiteConverter.from_saved_model`, and run multi-output tensor matching + per-output parity
-- [ ] T018 [US1] Update `src/edgeforge_core/workers/tf_quantize_worker.py` to run offline-stubbed `onnx2tf` → SavedModel + direct `tf.lite.TFLiteConverter` for `fp16` and `int8_full`, collect raw quantized integer and dequantized float32 probe outputs per output tensor into `.npz`, and support synthetic split-detection and collapsed fixtures
-- [ ] T019 [US1] Update `src/edgeforge_core/stages/convert.py` to pass multi-output specs to workers, record the actual converting `opset` in `source_to_onnx`/`convert` manifests, and emit structured converter errors with zero partial artifacts
-- [ ] T020 [US1] Update `src/edgeforge_core/stages/quantize.py` to pass multi-output specs and `.npz` probe paths for detection models while preserving single-output classification flows unchanged
-- [ ] T021 [US1] Update `src/edgeforge_core/cli.py` `convert` and `quantize` renderers to display recorded converting `opset` and multi-output conversion/quantization status clearly
+- [X] T015 [US1] Implement `Yolov8SplitHeadWrapper`, curated `yolov8n_320` PyTorch entrypoint (`CURATED_PYTORCH_ENTRYPOINTS`), and synthetic multi-output detection fixtures (`tiny_det_split_test`, `collapsed_det_test`) in `src/edgeforge_core/zoo/entrypoints.py`
+- [X] T016 [US1] Update `src/edgeforge_core/workers/torch_export_worker.py` to support named multi-output ONNX export (`output_names=["boxes", "scores"]`, static batch=1 for split detection), per-output ORT parity saving `.npz` references, and synthetic split-detection fixture export
+- [X] T017 [US1] Update `src/edgeforge_core/workers/tf_convert_worker.py` to stub `onnx2tf.utils.common_functions.download_test_image_data` (and `onnx2tf.onnx2tf` binding) to local seeded data, run `onnx2tf.convert` strictly for ONNX → SavedModel (`output_signaturedefs=True`, `copy_onnx_input_output_names_to_tflite=True`), produce FP32 `.tflite` directly via `tf.lite.TFLiteConverter.from_saved_model`, and run multi-output tensor matching + per-output parity
+- [X] T018 [US1] Update `src/edgeforge_core/workers/tf_quantize_worker.py` to run offline-stubbed `onnx2tf` → SavedModel + direct `tf.lite.TFLiteConverter` for `fp16` and `int8_full`, collect raw quantized integer and dequantized float32 probe outputs per output tensor into `.npz`, and support synthetic split-detection and collapsed fixtures
+- [X] T019 [US1] Update `src/edgeforge_core/stages/convert.py` to pass multi-output specs to workers, record the actual converting `opset` in `source_to_onnx`/`convert` manifests, and emit structured converter errors with zero partial artifacts
+- [X] T020 [US1] Update `src/edgeforge_core/stages/quantize.py` to pass multi-output specs and `.npz` probe paths for detection models while preserving single-output classification flows unchanged
+- [X] T021 [US1] Update `src/edgeforge_core/cli.py` `convert` and `quantize` renderers to display recorded converting `opset` and multi-output conversion/quantization status clearly
 
 **Checkpoint**: User Story 1 is independently functional and testable (MVP deliverable).
 
@@ -87,14 +87,14 @@ description: "Actionable, dependency-ordered task list for YOLOv8n Pipeline with
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T022 [P] [US2] Write unit tests for per-output quantization parameter checks, unique quantized value counting, per-output FP32 comparison stats, deliberately collapsed single-bin & large-scale class-score fixtures failing with exact `tensor_name`, and confirming global cosine similarity is never computed for detection heads in `tests/unit/test_quantize_collapse.py`
+- [X] T022 [P] [US2] Write unit tests for per-output quantization parameter checks, unique quantized value counting, per-output FP32 comparison stats, deliberately collapsed single-bin & large-scale class-score fixtures failing with exact `tensor_name`, and confirming global cosine similarity is never computed for detection heads in `tests/unit/test_quantize_collapse.py`
 
 ### Implementation for User Story 2
 
-- [ ] T023 [US2] Implement TensorFlow-free per-output collapse detector and per-output FP32 comparison engine (`evaluate_output_tensor_collapse`, `inspect_multi_output_quantization`) populating `OutputTensorQuantizationReport` (`data-model.md`: `OutputTensorQuantizationReport.tensor_name`, `OutputTensorQuantizationReport.role`, `OutputTensorQuantizationReport.shape`, `OutputTensorQuantizationReport.dtype`, `OutputTensorQuantizationReport.scale`, `OutputTensorQuantizationReport.zero_point`, `OutputTensorQuantizationReport.quant_params_valid`, `OutputTensorQuantizationReport.unique_quantized_values`, `OutputTensorQuantizationReport.min_unique_bins_required`, `OutputTensorQuantizationReport.collapsed`, `OutputTensorQuantizationReport.collapse_reason`, `OutputTensorQuantizationReport.max_abs_diff`, `OutputTensorQuantizationReport.mean_abs_diff`, `OutputTensorQuantizationReport.rmse`, `OutputTensorQuantizationReport.pearson_r`, `OutputTensorQuantizationReport.all_finite`) in `src/edgeforge_core/quantize_collapse.py`
-- [ ] T024 [US2] Integrate `quantize_collapse.py` into `src/edgeforge_core/stages/quantize.py` so multi-output/detection variants bypass global correlation (`correlation_sanity=None`), persist `per_output_check.json`, record `output_tensors` and `collapse_detected` in per-mode `manifest.json`, and fail/flag collapsed tensors by exact tensor name
-- [ ] T025 [US2] Extend `verify_quantized_tflite` in `src/edgeforge_core/tflite_flatbuffer.py` to detect Flex custom ops (`Flex*`) alongside floating-point operators so `int8_full` explicitly verifies zero float ops and zero Flex ops without TensorFlow
-- [ ] T026 [US2] Update `edgeforge quantize` human summary in `src/edgeforge_core/cli.py` to print per-output quantization parameters (`dtype`, `scale`, `zero_point`, `unique_quantized_values`) and highlight any collapsed tensor by name
+- [X] T023 [US2] Implement TensorFlow-free per-output collapse detector and per-output FP32 comparison engine (`evaluate_output_tensor_collapse`, `inspect_multi_output_quantization`) populating `OutputTensorQuantizationReport` (`data-model.md`: `OutputTensorQuantizationReport.tensor_name`, `OutputTensorQuantizationReport.role`, `OutputTensorQuantizationReport.shape`, `OutputTensorQuantizationReport.dtype`, `OutputTensorQuantizationReport.scale`, `OutputTensorQuantizationReport.zero_point`, `OutputTensorQuantizationReport.quant_params_valid`, `OutputTensorQuantizationReport.unique_quantized_values`, `OutputTensorQuantizationReport.min_unique_bins_required`, `OutputTensorQuantizationReport.collapsed`, `OutputTensorQuantizationReport.collapse_reason`, `OutputTensorQuantizationReport.max_abs_diff`, `OutputTensorQuantizationReport.mean_abs_diff`, `OutputTensorQuantizationReport.rmse`, `OutputTensorQuantizationReport.pearson_r`, `OutputTensorQuantizationReport.all_finite`) in `src/edgeforge_core/quantize_collapse.py`
+- [X] T024 [US2] Integrate `quantize_collapse.py` into `src/edgeforge_core/stages/quantize.py` so multi-output/detection variants bypass global correlation (`correlation_sanity=None`), persist `per_output_check.json`, record `output_tensors` and `collapse_detected` in per-mode `manifest.json`, and fail/flag collapsed tensors by exact tensor name
+- [X] T025 [US2] Extend `verify_quantized_tflite` in `src/edgeforge_core/tflite_flatbuffer.py` to detect Flex custom ops (`Flex*`) alongside floating-point operators so `int8_full` explicitly verifies zero float ops and zero Flex ops without TensorFlow
+- [X] T026 [US2] Update `edgeforge quantize` human summary in `src/edgeforge_core/cli.py` to print per-output quantization parameters (`dtype`, `scale`, `zero_point`, `unique_quantized_values`) and highlight any collapsed tensor by name
 
 **Checkpoint**: User Stories 1 and 2 pass independently with per-output collapse protection replacing global cosine.
 
@@ -110,14 +110,14 @@ description: "Actionable, dependency-ordered task list for YOLOv8n Pipeline with
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T027 [P] [US3] Write unit tests covering split `[1, 4, N]` + `[1, C, N]` box decoding, confidence thresholding, class-aware NMS, letterbox/bilinear/none coordinate rescaling + clamping (`x2 >= x1`, `y2 >= y1`), and zero-detection handling in `tests/unit/test_detect_postprocess.py`
-- [ ] T028 [P] [US3] Extend `tests/contract/test_golden_vectors_contract.py` to validate and execute all `yolo-postprocess-vector--*.json` fixtures from `../../contracts/golden-vectors/` against `detect_postprocess.py` within `coord_atol` and `score_atol`
-- [ ] T029 [P] [US3] Extend `tests/unit/test_import_boundaries.py` to assert `edgeforge_core.detect_postprocess` imports strictly Python stdlib + `numpy` (zero `torch`, `ultralytics`, `tensorflow`, `cv2`, `PIL`, or `pydantic` imports) and that `edgeforge_core` orchestrator modules never import `ultralytics`
+- [X] T027 [P] [US3] Write unit tests covering split `[1, 4, N]` + `[1, C, N]` box decoding, confidence thresholding, class-aware NMS, letterbox/bilinear/none coordinate rescaling + clamping (`x2 >= x1`, `y2 >= y1`), and zero-detection handling in `tests/unit/test_detect_postprocess.py`
+- [X] T028 [P] [US3] Extend `tests/contract/test_golden_vectors_contract.py` to validate and execute all `yolo-postprocess-vector--*.json` fixtures from `../../contracts/golden-vectors/` against `detect_postprocess.py` within `coord_atol` and `score_atol`
+- [X] T029 [P] [US3] Extend `tests/unit/test_import_boundaries.py` to assert `edgeforge_core.detect_postprocess` imports strictly Python stdlib + `numpy` (zero `torch`, `ultralytics`, `tensorflow`, `cv2`, `PIL`, or `pydantic` imports) and that `edgeforge_core` orchestrator modules never import `ultralytics`
 
 ### Implementation for User Story 3
 
-- [ ] T030 [US3] Implement pure-NumPy `DecodedDetection` (`data-model.md`: `DecodedDetection.xyxy`, `DecodedDetection.class_id`, `DecodedDetection.score`), `decode_split_outputs`, `nms_class_aware`, and `rescale_boxes_to_image` (matching `preprocess._resize_letterbox_np` geometry exactly) in `src/edgeforge_core/detect_postprocess.py`
-- [ ] T031 [US3] Implement `GoldenYoloPostprocessVector` loader (`data-model.md`: `GoldenYoloPostprocessVector.schema_version`, `GoldenYoloPostprocessVector.vector_id`, `GoldenYoloPostprocessVector.description`, `GoldenYoloPostprocessVector.boxes_norm`, `GoldenYoloPostprocessVector.class_scores`, `GoldenYoloPostprocessVector.params`, `GoldenYoloPostprocessVector.expected_boxes`, `GoldenYoloPostprocessVector.tolerance`) in `src/edgeforge_core/quantize_math.py` (keeping `detect_postprocess.py` completely free of `pydantic`)
+- [X] T030 [US3] Implement pure-NumPy `DecodedDetection` (`data-model.md`: `DecodedDetection.xyxy`, `DecodedDetection.class_id`, `DecodedDetection.score`), `decode_split_outputs`, `nms_class_aware`, and `rescale_boxes_to_image` (matching `preprocess._resize_letterbox_np` geometry exactly) in `src/edgeforge_core/detect_postprocess.py`
+- [X] T031 [US3] Implement `GoldenYoloPostprocessVector` loader (`data-model.md`: `GoldenYoloPostprocessVector.schema_version`, `GoldenYoloPostprocessVector.vector_id`, `GoldenYoloPostprocessVector.description`, `GoldenYoloPostprocessVector.boxes_norm`, `GoldenYoloPostprocessVector.class_scores`, `GoldenYoloPostprocessVector.params`, `GoldenYoloPostprocessVector.expected_boxes`, `GoldenYoloPostprocessVector.tolerance`) in `src/edgeforge_core/quantize_math.py` (keeping `detect_postprocess.py` completely free of `pydantic`)
 
 **Checkpoint**: User Stories 1, 2, and 3 pass independently and establish Pi-ready golden postprocess parity.
 
@@ -133,20 +133,20 @@ description: "Actionable, dependency-ordered task list for YOLOv8n Pipeline with
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T032 [P] [US4] Write unit tests for COCO subset loading, `orig_width`/`orig_height`/`image_id` extraction, strict calibration-vs-evaluation disjointness failure, and explicit `is_subset`/`subset_label` provenance in `tests/unit/test_detect_dataset.py`
-- [ ] T033 [P] [US4] Write unit tests for `COCO80_TO_COCO91_CATEGORY_ID`, `pycocotools` `mAP@50` computation (including zero-detection handling), and `recommended_variant: "fp16"` selection when `int8_full` collapses or degrades in `tests/unit/test_detect_metrics.py`
+- [X] T032 [P] [US4] Write unit tests for COCO subset loading, `orig_width`/`orig_height`/`image_id` extraction, strict calibration-vs-evaluation disjointness failure, and explicit `is_subset`/`subset_label` provenance in `tests/unit/test_detect_dataset.py`
+- [X] T033 [P] [US4] Write unit tests for `COCO80_TO_COCO91_CATEGORY_ID`, `pycocotools` `mAP@50` computation (including zero-detection handling), and `recommended_variant: "fp16"` selection when `int8_full` collapses or degrades in `tests/unit/test_detect_metrics.py`
 
 ### Implementation for User Story 4
 
-- [ ] T034 [P] [US4] Implement reproducible COCO 2017 subset fetcher (`200` `train2017` calibration + seeded `500`-image `val2017` evaluation + filtered `instances_val2017_subset500.json` + `dataset_meta.json`, gitignored destination) in `../../data/scripts/fetch_coco2017_subsets.py`
-- [ ] T035 [P] [US4] Document COCO 2017 calibration/evaluation subsets, `fetch_coco2017_subsets.py` usage, disjointness verification, and uncommitted dataset policy in `../../data/README.md`
-- [ ] T036 [US4] Implement `CocoEvalSample` (`data-model.md`: `CocoEvalSample.sample_id`, `CocoEvalSample.image_id`, `CocoEvalSample.path`, `CocoEvalSample.content_sha256`, `CocoEvalSample.orig_width`, `CocoEvalSample.orig_height`), `select_detection_evaluation_dataset`, and `preprocess_detection_evaluation_dataset` (enforcing disjointness and setting `DatasetProvenance.is_subset` and `DatasetProvenance.subset_label` per `data-model.md`) in `src/edgeforge_core/detect_dataset.py`
-- [ ] T037 [US4] Implement `COCO80_TO_COCO91_CATEGORY_ID`, `compute_coco_map50` (via `pycocotools.coco.COCO` + `COCOeval`), and `select_recommended_detection_variant` (honestly recommending `fp16` when `int8_full` collapses or suffers severe `mAP@50` loss, without QAT) in `src/edgeforge_core/detect_metrics.py`
-- [ ] T038 [US4] Extend `src/edgeforge_core/workers/torch_eval_worker.py` to run multi-output source FP32 detection inference and write `.npz` outputs (`boxes`, `scores`)
-- [ ] T039 [US4] Extend `src/edgeforge_core/workers/litert_eval_worker.py` with `evaluate_tflite_multi_output_in_pool` returning ordered dequantized float32 outputs and per-output unique quantized value counts on CPU (`execution_device: "cpu"`)
-- [ ] T040 [US4] Update `src/edgeforge_core/stages/evaluate.py` to dispatch `task == "detection"` (`data-model.md`: `EvaluationReport.task`) through `detect_dataset.py`, `torch_eval_worker`, `litert_eval_worker`, `detect_postprocess.py`, and `detect_metrics.py`, populating `ConversionLossRecord.source_metrics`, `VariantEvaluationRecord.primary_metric_name`, `VariantEvaluationRecord.output_tensors`, `VariantEvaluationRecord.collapse_detected`, `EvaluationReport.recommended_variant`, and `EvaluationReport.recommended_variant_reason` (`data-model.md`)
-- [ ] T041 [US4] Update `format_evaluation_summary` in `src/edgeforge_core/eval_metrics.py` and `edgeforge evaluate` rendering in `src/edgeforge_core/cli.py` to display `mAP@50`, explicit `COCO val2017` 500-image subset banners, per-output quant/collapse diagnostics, and `recommended_variant` rationale
-- [ ] T042 [US4] Extend `tests/unit/test_data_hygiene.py` to assert `../../data/README.md` documents COCO 2017 subsets, `../../data/scripts/fetch_coco2017_subsets.py` exists, `zoo/models/yolov8n_320.yaml` declares `AGPL-3.0` + `committed_to_repo: false`, and zero weights/datasets are committed to git
+- [X] T034 [P] [US4] Implement reproducible COCO 2017 subset fetcher (`200` `train2017` calibration + seeded `500`-image `val2017` evaluation + filtered `instances_val2017_subset500.json` + `dataset_meta.json`, gitignored destination) in `../../data/scripts/fetch_coco2017_subsets.py`
+- [X] T035 [P] [US4] Document COCO 2017 calibration/evaluation subsets, `fetch_coco2017_subsets.py` usage, disjointness verification, and uncommitted dataset policy in `../../data/README.md`
+- [X] T036 [US4] Implement `CocoEvalSample` (`data-model.md`: `CocoEvalSample.sample_id`, `CocoEvalSample.image_id`, `CocoEvalSample.path`, `CocoEvalSample.content_sha256`, `CocoEvalSample.orig_width`, `CocoEvalSample.orig_height`), `select_detection_evaluation_dataset`, and `preprocess_detection_evaluation_dataset` (enforcing disjointness and setting `DatasetProvenance.is_subset` and `DatasetProvenance.subset_label` per `data-model.md`) in `src/edgeforge_core/detect_dataset.py`
+- [X] T037 [US4] Implement `COCO80_TO_COCO91_CATEGORY_ID`, `compute_coco_map50` (via `pycocotools.coco.COCO` + `COCOeval`), and `select_recommended_detection_variant` (honestly recommending `fp16` when `int8_full` collapses or suffers severe `mAP@50` loss, without QAT) in `src/edgeforge_core/detect_metrics.py`
+- [X] T038 [US4] Extend `src/edgeforge_core/workers/torch_eval_worker.py` to run multi-output source FP32 detection inference and write `.npz` outputs (`boxes`, `scores`)
+- [X] T039 [US4] Extend `src/edgeforge_core/workers/litert_eval_worker.py` with `evaluate_tflite_multi_output_in_pool` returning ordered dequantized float32 outputs and per-output unique quantized value counts on CPU (`execution_device: "cpu"`)
+- [X] T040 [US4] Update `src/edgeforge_core/stages/evaluate.py` to dispatch `task == "detection"` (`data-model.md`: `EvaluationReport.task`) through `detect_dataset.py`, `torch_eval_worker`, `litert_eval_worker`, `detect_postprocess.py`, and `detect_metrics.py`, populating `ConversionLossRecord.source_metrics`, `VariantEvaluationRecord.primary_metric_name`, `VariantEvaluationRecord.output_tensors`, `VariantEvaluationRecord.collapse_detected`, `EvaluationReport.recommended_variant`, and `EvaluationReport.recommended_variant_reason` (`data-model.md`)
+- [X] T041 [US4] Update `format_evaluation_summary` in `src/edgeforge_core/eval_metrics.py` and `edgeforge evaluate` rendering in `src/edgeforge_core/cli.py` to display `mAP@50`, explicit `COCO val2017` 500-image subset banners, per-output quant/collapse diagnostics, and `recommended_variant` rationale
+- [X] T042 [US4] Extend `tests/unit/test_data_hygiene.py` to assert `../../data/README.md` documents COCO 2017 subsets, `../../data/scripts/fetch_coco2017_subsets.py` exists, `zoo/models/yolov8n_320.yaml` declares `AGPL-3.0` + `committed_to_repo: false`, and zero weights/datasets are committed to git
 
 **Checkpoint**: User Stories 1–4 pass independently with full detection `mAP@50` evaluation and honest outcome reporting.
 
@@ -162,12 +162,12 @@ description: "Actionable, dependency-ordered task list for YOLOv8n Pipeline with
 
 > **NOTE: Write these tests FIRST and verify they fail before implementation.**
 
-- [ ] T043 [P] [US5] Write end-to-end integration tests in `tests/integration/test_yolov8n_fixture_pipeline.py` covering synthetic multi-output `convert -> quantize -> evaluate -> profile` (verifying `mAP@50` subset labeling, deliberately collapsed fixture failure naming the collapsed tensor, and oversized detection variant `DOES_NOT_FIT` verdicts across `cortex_m4_64k`, `cortex_m33_256k`, `cortex_m7_512k`, and `at32f435zmt7` with `"estimate"` labels) plus a `@pytest.mark.slow` real `yolov8n_320` + COCO 500-image test
+- [X] T043 [P] [US5] Write end-to-end integration tests in `tests/integration/test_yolov8n_fixture_pipeline.py` covering synthetic multi-output `convert -> quantize -> evaluate -> profile` (verifying `mAP@50` subset labeling, deliberately collapsed fixture failure naming the collapsed tensor, and oversized detection variant `DOES_NOT_FIT` verdicts across `cortex_m4_64k`, `cortex_m33_256k`, `cortex_m7_512k`, and `at32f435zmt7` with `"estimate"` labels) plus a `@pytest.mark.slow` real `yolov8n_320` + COCO 500-image test
 
 ### Implementation for User Story 5
 
-- [ ] T044 [US5] Verify and update `src/edgeforge_core/stages/profile.py` and `src/edgeforge_core/profile_report.py` as needed so multi-output YOLOv8n variants profile cleanly via direct FlatBuffers parsing (zero TensorFlow imports) across all 4 `export.mcu_targets` and record `DOES_NOT_FIT` rejections with clear resource-overflow reasons
-- [ ] T045 [US5] Verify `edgeforge profile` human and `--json` outputs in `src/edgeforge_core/cli.py` clearly render `"estimate"` / `"static_analysis_only"` labels and all-target rejection verdicts for detection models
+- [X] T044 [US5] Verify and update `src/edgeforge_core/stages/profile.py` and `src/edgeforge_core/profile_report.py` as needed so multi-output YOLOv8n variants profile cleanly via direct FlatBuffers parsing (zero TensorFlow imports) across all 4 `export.mcu_targets` and record `DOES_NOT_FIT` rejections with clear resource-overflow reasons
+- [X] T045 [US5] Verify `edgeforge profile` human and `--json` outputs in `src/edgeforge_core/cli.py` clearly render `"estimate"` / `"static_analysis_only"` labels and all-target rejection verdicts for detection models
 
 **Checkpoint**: All five user stories (`US1`–`US5`) pass independently end-to-end.
 
@@ -177,9 +177,9 @@ description: "Actionable, dependency-ordered task list for YOLOv8n Pipeline with
 
 **Purpose**: Final typing, lint, contract, regression, and quickstart validation across the entire feature.
 
-- [ ] T046 [P] Run static typing and lint checks (`mypy --strict src tests`, `ruff check src tests`, `ruff format --check src tests`) and resolve any issues across `src/edgeforge_core/` and `tests/`
-- [ ] T047 [P] Run full contract and fast test suites (`make contracts-check` at repository root and `pytest -m "not slow and not gpu and not hardware"` in `packages/core`) confirming 100% pass rate with zero regressions on `mobilenetv2_035_96`
-- [ ] T048 Execute end-to-end validation steps in `specs/007-yolov8n-detection-pipeline/quickstart.md` (confirming golden postprocess pass, collapse fixture failure, recorded MCU verdicts, and `git status` free of weights/datasets)
+- [X] T046 [P] Run static typing and lint checks (`mypy --strict src tests`, `ruff check src tests`, `ruff format --check src tests`) and resolve any issues across `src/edgeforge_core/` and `tests/`
+- [X] T047 [P] Run full contract and fast test suites (`make contracts-check` at repository root and `pytest -m "not slow and not gpu and not hardware"` in `packages/core`) confirming 100% pass rate with zero regressions on `mobilenetv2_035_96`
+- [X] T048 Execute end-to-end validation steps in `specs/007-yolov8n-detection-pipeline/quickstart.md` (confirming golden postprocess pass, collapse fixture failure, recorded MCU verdicts, and `git status` free of weights/datasets)
 
 ---
 

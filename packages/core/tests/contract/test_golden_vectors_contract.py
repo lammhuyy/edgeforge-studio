@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 from referencing import Registry
 
+from edgeforge_core.detect_postprocess import decode_split_outputs
 from edgeforge_core.manifest import ZooModelManifest
 from edgeforge_core.preprocess import (
     load_golden_preprocess_vector,
@@ -20,6 +21,7 @@ from edgeforge_core.preprocess import (
 from edgeforge_core.quantize_math import (
     dequantize_affine,
     load_golden_quantize_vector,
+    load_golden_yolo_postprocess_vector,
     quantize_affine_int8,
 )
 from tests.conftest import CONTRACTS_ROOT, validate_against_contract_schema
@@ -29,6 +31,11 @@ GOLDEN_PREPROCESS_FIXTURES = sorted(
 )
 GOLDEN_QUANTIZE_FIXTURES = sorted(
     (CONTRACTS_ROOT / "golden-vectors" / "fixtures" / "valid").glob("quantize-vector--*.json")
+)
+GOLDEN_YOLO_POSTPROCESS_FIXTURES = sorted(
+    (CONTRACTS_ROOT / "golden-vectors" / "fixtures" / "valid").glob(
+        "yolo-postprocess-vector--*.json"
+    )
 )
 
 
@@ -234,3 +241,49 @@ def test_affine_quantize_matches_golden_vectors(
     assert len(deq) == len(actual)
     for q_val, d_val in zip(actual, deq, strict=True):
         assert d_val == pytest.approx((q_val - vector.zero_point) * vector.scale)
+
+
+@pytest.mark.parametrize("vector_path", GOLDEN_YOLO_POSTPROCESS_FIXTURES, ids=lambda p: p.name)
+def test_yolo_postprocess_matches_golden_vectors(
+    vector_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Framework-free split-head YOLO postprocess matches every golden vector within tolerance."""
+    assert GOLDEN_YOLO_POSTPROCESS_FIXTURES
+    raw = json.loads(vector_path.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        raw,
+        "golden-vectors/schemas/yolo-postprocess-vector.schema.json",
+        contracts_registry,
+    )
+    vector = load_golden_yolo_postprocess_vector(vector_path)
+    boxes_arr = np.asarray(vector.boxes_norm.data, dtype=np.float32).reshape(
+        vector.boxes_norm.shape
+    )
+    scores_arr = np.asarray(vector.class_scores.data, dtype=np.float32).reshape(
+        vector.class_scores.shape
+    )
+
+    detections = decode_split_outputs(
+        boxes_arr,
+        scores_arr,
+        conf_threshold=vector.params.conf_threshold,
+        iou_threshold=vector.params.iou_threshold,
+        max_detections=vector.params.max_detections,
+        input_width=vector.params.input_width,
+        input_height=vector.params.input_height,
+        orig_width=vector.params.orig_width,
+        orig_height=vector.params.orig_height,
+        resize_mode=vector.params.resize_mode,
+        box_format=vector.boxes_norm.layout,
+    )
+    assert len(detections) == len(vector.expected_boxes)
+    for idx, (got, exp) in enumerate(zip(detections, vector.expected_boxes, strict=True)):
+        assert got.class_id == exp.class_id, f"[{vector.vector_id}] box[{idx}] class_id mismatch"
+        assert abs(got.score - exp.score) <= vector.tolerance.score_atol, (
+            f"[{vector.vector_id}] box[{idx}] score={got.score}, expected={exp.score}"
+        )
+        for coord_i, (g_c, e_c) in enumerate(zip(got.xyxy, exp.xyxy, strict=True)):
+            assert abs(g_c - e_c) <= vector.tolerance.coord_atol, (
+                f"[{vector.vector_id}] box[{idx}] xyxy[{coord_i}]={g_c}, expected={e_c}"
+            )

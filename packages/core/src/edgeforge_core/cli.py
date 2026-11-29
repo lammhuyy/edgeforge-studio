@@ -41,19 +41,31 @@ def _render_convert_result(envelope: dict[str, Any], *, json_mode: bool) -> int:
     if envelope.get("ok"):
         data = envelope["data"]
         manifest = data["manifest"]
-        parity = manifest["parameters"]["parity_summary"]
+        params = manifest["parameters"]
+        parity = params["parity_summary"]
         s1_diff = parity["source_vs_onnx_max_abs_diff"]
         s2_diff = parity["onnx_vs_tflite_fp32_max_abs_diff"]
         thresh = parity["threshold_atol"]
-        sys.stdout.write(
+        opset = params.get("converting_opset", params.get("opset"))
+        out_lines = (
             f"Converted {data['model_id']} (run_id={data['run_id']})\n"
+            f"  Opset:  {opset}\n"
             f"  ONNX:   {data['onnx_path_rel']}\n"
             f"  TFLite: {data['tflite_fp32_path_rel']} "
             f"(sha256={data['model_sha256'][:12]}...)\n"
+        )
+        out_tensors = params.get("output_tensors")
+        if isinstance(out_tensors, list) and out_tensors:
+            desc = ", ".join(
+                f"{t.get('name')}{t.get('shape')} [{t.get('role')}]" for t in out_tensors
+            )
+            out_lines += f"  Outputs: {desc}\n"
+        out_lines += (
             f"  Parity: source->onnx={s1_diff:.2e}, "
             f"onnx->tflite={s2_diff:.2e} (threshold={thresh})\n"
             f"  Duration: {manifest['duration_sec']}s\n"
         )
+        sys.stdout.write(out_lines)
         return 0
 
     err = envelope["error"]
@@ -108,6 +120,12 @@ def _render_quantize_result(envelope: dict[str, Any], *, json_mode: bool) -> int
 
     if envelope.get("ok"):
         data = envelope["data"]
+        manifest = data.get("manifest")
+        sub_stages = (
+            manifest.get("parameters", {}).get("sub_stages", {})
+            if isinstance(manifest, dict)
+            else {}
+        )
         sys.stdout.write(f"Quantized {data['model_id']} (run_id={data['run_id']})\n")
         for variant in data["variants"]:
             mcu_str = "YES" if variant["mcu_deployable"] else "NO"
@@ -118,7 +136,24 @@ def _render_quantize_result(envelope: dict[str, Any], *, json_mode: bool) -> int
                 f"    TFLite: {variant['tflite_path_rel']} "
                 f"(sha256={variant['model_sha256'][:12]}...)\n"
             )
-        manifest = data.get("manifest")
+            stage_meta = sub_stages.get(f"quantize_{variant['variant']}", {})
+            out_reports = stage_meta.get("output_tensors") if isinstance(stage_meta, dict) else None
+            if isinstance(out_reports, list):
+                for out_rep in out_reports:
+                    name = out_rep.get("tensor_name", "output")
+                    dtype = out_rep.get("dtype", "?")
+                    scale = out_rep.get("scale")
+                    zp = out_rep.get("zero_point")
+                    bins = out_rep.get("unique_quantized_values")
+                    collapsed = bool(out_rep.get("collapsed"))
+                    line = (
+                        f"    Output {name}: dtype={dtype}, scale={scale}, "
+                        f"zero_point={zp}, unique_quantized_values={bins}"
+                    )
+                    if collapsed:
+                        reason = out_rep.get("collapse_reason") or "collapsed"
+                        line += f" | COLLAPSED: {name} ({reason})"
+                    sys.stdout.write(line + "\n")
         if isinstance(manifest, dict) and "duration_sec" in manifest:
             sys.stdout.write(f"  Duration: {manifest['duration_sec']}s\n")
         return 0
@@ -242,7 +277,7 @@ def evaluate_cmd(
         Path | None, typer.Option("--workspace-dir", help="Override workspace root")
     ] = None,
 ) -> None:
-    """Evaluate classification precision variants and report conversion vs. quantization loss."""
+    """Evaluate precision variants (classification or detection mAP@50) and report losses."""
     env = run_evaluate_stage(
         model_id,
         run_id=run_id,

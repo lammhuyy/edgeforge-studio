@@ -31,6 +31,7 @@ from edgeforge_core.provenance import (
     SAFE_ID_PATTERN,
     ArtifactDigest,
     CorrelationSanityReport,
+    OutputTensorQuantizationReport,
     QuantizationCheckReport,
     QuantizedVariantRecord,
     QuantizeMode,
@@ -41,6 +42,7 @@ from edgeforge_core.provenance import (
     load_toolchain_lock,
     utc_now_iso,
 )
+from edgeforge_core.quantize_collapse import inspect_multi_output_quantization
 from edgeforge_core.quantize_math import compute_output_correlation
 from edgeforge_core.stages.runner import QuantizeWorkerRequest, run_quantize_worker
 from edgeforge_core.store import (
@@ -276,16 +278,26 @@ def _compute_mode_cache_key(
     seed: int,
 ) -> str:
     """Compute canonical per-mode stage_input_hash with selective calibration invalidation."""
+    output_specs_payload = (
+        [t.model_dump(mode="json") for t in manifest.output.tensors]
+        if manifest.output.tensors
+        else None
+    )
+    output_section: dict[str, Any] = {"num_classes": manifest.output.num_classes}
+    if output_specs_payload is not None and len(output_specs_payload) > 1:
+        output_section["tensors"] = output_specs_payload
     manifest_subset: dict[str, Any] = {
         "mode": mode,
         "entrypoint": manifest.source.entrypoint,
         "input": manifest.input.model_dump(mode="json"),
         "preprocess": manifest.preprocess.model_dump(mode="json"),
-        "output": {"num_classes": manifest.output.num_classes},
+        "output": output_section,
     }
     if mode != "fp16":
         manifest_subset["sanity_samples_sha256"] = sanity_samples_sha256
         manifest_subset["correlation_min"] = manifest.quantization.correlation_min
+        if output_specs_payload is not None and len(output_specs_payload) > 1:
+            manifest_subset["min_unique_bins"] = manifest.quantization.min_unique_bins
     if mode in ("int8_full", "int8_full_floatio"):
         manifest_subset["calibration_set_sha256"] = (
             cal_provenance.calibration_set_sha256 if cal_provenance is not None else None
@@ -315,12 +327,15 @@ def _try_restore_cached_mode(
     mode: QuantizeMode,
     dest_tflite: Path,
     stage_dir: Path,
+    is_multi_output: bool = False,
 ) -> (
     tuple[
         ArtifactDigest,
         list[ArtifactDigest],
         QuantizationCheckReport,
         CorrelationSanityReport | None,
+        list[OutputTensorQuantizationReport] | None,
+        bool | None,
         dict[str, str],
     ]
     | None
@@ -338,7 +353,10 @@ def _try_restore_cached_mode(
     }
     if logical_name not in by_name or "quantization_check" not in by_name:
         return None
-    if mode != "fp16" and "correlation_sanity" not in by_name:
+    if is_multi_output:
+        if "per_output_check" not in by_name:
+            return None
+    elif mode != "fp16" and "correlation_sanity" not in by_name:
         return None
 
     try:
@@ -354,7 +372,21 @@ def _try_restore_cached_mode(
         )
         stage_outputs: list[ArtifactDigest] = [variant_digest, check_digest]
         corr_report: CorrelationSanityReport | None = None
-        if mode != "fp16":
+        output_reports: list[OutputTensorQuantizationReport] | None = None
+        collapse_detected: bool | None = None
+        if is_multi_output:
+            per_out_dest = stage_dir / "per_output_check.json"
+            per_out_digest = store.restore_cas_output(
+                str(by_name["per_output_check"]["sha256"]), "per_output_check", per_out_dest
+            )
+            raw_per_out = json.loads(per_out_dest.read_text(encoding="utf-8"))
+            output_reports = [
+                OutputTensorQuantizationReport.model_validate(item)
+                for item in raw_per_out["output_tensors"]
+            ]
+            collapse_detected = bool(raw_per_out["collapse_detected"])
+            stage_outputs.append(per_out_digest)
+        elif mode != "fp16":
             corr_dest = stage_dir / "correlation_sanity.json"
             corr_digest = store.restore_cas_output(
                 str(by_name["correlation_sanity"]["sha256"]), "correlation_sanity", corr_dest
@@ -366,8 +398,16 @@ def _try_restore_cached_mode(
         stage_versions = {str(k): str(v) for k, v in tool_versions_raw.items()}
         stage_versions.setdefault("edgeforge_core", CORE_VERSION)
         stage_versions.setdefault("python", platform.python_version())
-        return variant_digest, stage_outputs, check_report, corr_report, stage_versions
-    except (OSError, ValueError, KeyError):
+        return (
+            variant_digest,
+            stage_outputs,
+            check_report,
+            corr_report,
+            output_reports,
+            collapse_detected,
+            stage_versions,
+        )
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -494,6 +534,18 @@ def run_quantize_stage(
 
         fp32_size_bytes = fp32_path.stat().st_size
         fp32_sanity_outputs_path = tmp_dir / "fp32_sanity_outputs.npy"
+        output_specs_payload = (
+            [t.model_dump(mode="json") for t in manifest.output.tensors]
+            if manifest.output.tensors
+            else None
+        )
+        is_multi_output = bool(
+            (output_specs_payload and len(output_specs_payload) > 1)
+            or manifest.output.kind == "yolo_split_norm"
+        )
+        fp32_sanity_outputs_npz_path = (
+            tmp_dir / "fp32_sanity_outputs.npz" if is_multi_output else None
+        )
 
         variant_records: list[QuantizedVariantRecord] = []
         agg_outputs: list[ArtifactDigest] = []
@@ -512,11 +564,31 @@ def run_quantize_stage(
             stage_dir = store.stage_dir(manifest.id, active_run_id, stage_name)
             dest_tflite = stage_dir / f"{manifest.id}_{mode}.tflite"
             tmp_tflite = tmp_dir / f"{manifest.id}_{mode}.tflite.tmp"
-            var_out_npy = None if mode == "fp16" else (tmp_dir / f"{mode}_sanity_outputs.npy")
+            var_out_npy = (
+                None
+                if (mode == "fp16" or is_multi_output)
+                else (tmp_dir / f"{mode}_sanity_outputs.npy")
+            )
+            var_out_npz = tmp_dir / f"{mode}_sanity_outputs.npz" if is_multi_output else None
+            var_quant_npz = tmp_dir / f"{mode}_quantized_outputs.npz" if is_multi_output else None
             check_tmp = tmp_dir / f"{stage_name}_quantization_check.json.tmp"
             corr_tmp = tmp_dir / f"{stage_name}_correlation_sanity.json.tmp"
+            per_out_tmp = tmp_dir / f"{stage_name}_per_output_check.json.tmp"
             req_json = tmp_dir / f"{stage_name}.request.json"
-            mode_temps = [p for p in (tmp_tflite, var_out_npy, check_tmp, corr_tmp, req_json) if p]
+            mode_temps = [
+                p
+                for p in (
+                    tmp_tflite,
+                    var_out_npy,
+                    var_out_npz,
+                    var_quant_npz,
+                    check_tmp,
+                    corr_tmp,
+                    per_out_tmp,
+                    req_json,
+                )
+                if p
+            ]
 
             try:
                 mode_cache_key = _compute_mode_cache_key(
@@ -540,6 +612,7 @@ def run_quantize_stage(
                         mode=mode,
                         dest_tflite=dest_tflite,
                         stage_dir=stage_dir,
+                        is_multi_output=is_multi_output,
                     )
                     if cached is not None
                     else None
@@ -551,6 +624,8 @@ def run_quantize_stage(
                         stage_outputs,
                         check_report,
                         corr_report,
+                        output_reports,
+                        collapse_detected,
                         stage_versions,
                     ) = restored
                     mode_cache_hit = True
@@ -576,11 +651,25 @@ def run_quantize_stage(
                         sanity_samples_npy_path=str(sanity_samples_path),
                         output_artifact_path=str(tmp_tflite),
                         fp32_outputs_npy_path=(
-                            None if mode == "fp16" else str(fp32_sanity_outputs_path)
+                            None
+                            if (mode == "fp16" or is_multi_output)
+                            else str(fp32_sanity_outputs_path)
                         ),
                         variant_outputs_npy_path=(
                             str(var_out_npy) if var_out_npy is not None else None
                         ),
+                        fp32_outputs_npz_path=(
+                            str(fp32_sanity_outputs_npz_path)
+                            if fp32_sanity_outputs_npz_path is not None
+                            else None
+                        ),
+                        variant_outputs_npz_path=(
+                            str(var_out_npz) if var_out_npz is not None else None
+                        ),
+                        variant_quantized_outputs_npz_path=(
+                            str(var_quant_npz) if var_quant_npz is not None else None
+                        ),
+                        output_specs=output_specs_payload,
                         log_file_path=str(stage_dir / "stage.log"),
                     )
                     res = run_quantize_worker(
@@ -614,28 +703,99 @@ def run_quantize_stage(
                                     ),
                                 )
                             )
-                        offending_op = primary_offending_float_op(check_report.float_ops_detected)
+                        offending_op = primary_offending_float_op(
+                            check_report.float_ops_detected
+                        ) or (
+                            check_report.flex_ops_detected[0]
+                            if check_report.flex_ops_detected
+                            else None
+                        )
+                        leaked_summary: list[str] = list(check_report.float_ops_detected)
+                        if check_report.flex_ops_detected:
+                            leaked_summary.extend(check_report.flex_ops_detected)
                         raise EdgeForgeConvertError(
                             build_stage_failure_error(
                                 stage=stage_name,
                                 message=(
                                     f"{stage_name} quantization leak detected under "
-                                    f"leak_policy='fail': remaining float operators "
-                                    f"{check_report.float_ops_detected}."
+                                    f"leak_policy='fail': offending operators "
+                                    f"{leaked_summary}."
                                 ),
                                 raw_log=check_report.mcu_deployable_reason,
                                 op_name_if_known=offending_op,
                                 remediation=(
-                                    "Replace offending float operators with INT8-quantizable "
-                                    "equivalents or set quantization.leak_policy to 'flag' if "
-                                    "non-MCU fallback is acceptable."
+                                    "Replace offending float or Flex operators with "
+                                    "INT8-quantizable equivalents or set "
+                                    "quantization.leak_policy to 'flag' if non-MCU fallback "
+                                    "is acceptable."
                                 ),
                             )
                         )
 
-                    # Gate 2: INT8 vs FP32 correlation sanity check in core (not an accuracy claim)
+                    # Gate 2: Per-output collapse check (multi-output) or single-output correlation
                     corr_report = None
-                    if mode != "fp16":
+                    output_reports = None
+                    collapse_detected = None
+                    if is_multi_output:
+                        fp32_out_dict: dict[str, Any] = {}
+                        var_out_dict: dict[str, Any] = {}
+                        var_quant_dict: dict[str, Any] = {}
+                        if fp32_sanity_outputs_npz_path and fp32_sanity_outputs_npz_path.is_file():
+                            with np.load(fp32_sanity_outputs_npz_path, allow_pickle=False) as f_npz:
+                                fp32_out_dict = {
+                                    k: np.asarray(f_npz[k], dtype=np.float32) for k in f_npz.files
+                                }
+                        if var_out_npz is not None and var_out_npz.is_file():
+                            with np.load(var_out_npz, allow_pickle=False) as v_npz:
+                                var_out_dict = {
+                                    k: np.asarray(v_npz[k], dtype=np.float32) for k in v_npz.files
+                                }
+                        if var_quant_npz is not None and var_quant_npz.is_file():
+                            with np.load(var_quant_npz, allow_pickle=False) as q_npz:
+                                var_quant_dict = {k: np.asarray(q_npz[k]) for k in q_npz.files}
+                        if mode != "fp16" and (not fp32_out_dict or not var_out_dict):
+                            raise EdgeForgeConvertError(
+                                build_stage_failure_error(
+                                    stage=stage_name,
+                                    message=(
+                                        f"{stage_name} missing multi-output probe inference "
+                                        "archives for per-output collapse inspection."
+                                    ),
+                                    remediation=(
+                                        "Inspect stage.log for TFLite CPU probe inference errors."
+                                    ),
+                                )
+                            )
+                        output_reports, collapse_detected = inspect_multi_output_quantization(
+                            tmp_tflite,
+                            output_specs=manifest.output.tensors or [],
+                            fp32_outputs=fp32_out_dict or None,
+                            variant_outputs=var_out_dict or None,
+                            variant_quantized_outputs=var_quant_dict or None,
+                            min_unique_bins=manifest.quantization.min_unique_bins,
+                        )
+                        if collapse_detected and manifest.quantization.leak_policy == "fail":
+                            collapsed_names = [r.tensor_name for r in output_reports if r.collapsed]
+                            reasons = "; ".join(
+                                r.collapse_reason or r.tensor_name
+                                for r in output_reports
+                                if r.collapsed
+                            )
+                            raise EdgeForgeConvertError(
+                                build_stage_failure_error(
+                                    stage=stage_name,
+                                    message=(
+                                        f"{stage_name} output collapse detected in "
+                                        f"{collapsed_names}: {reasons}"
+                                    ),
+                                    raw_log=reasons,
+                                    remediation=(
+                                        "Split/normalize mixed-scale detection outputs or inspect "
+                                        "calibration range for collapsed tensor(s)."
+                                    ),
+                                )
+                            )
+                    elif mode != "fp16":
                         if (
                             not fp32_sanity_outputs_path.is_file()
                             or var_out_npy is None
@@ -688,6 +848,20 @@ def run_quantize_stage(
                         check_tmp, "quantization_check", stage_dir / "quantization_check.json"
                     )
                     stage_outputs = [variant_digest, check_digest]
+                    if output_reports is not None:
+                        atomic_write_json(
+                            per_out_tmp,
+                            {
+                                "collapse_detected": bool(collapse_detected),
+                                "output_tensors": [
+                                    r.model_dump(mode="json") for r in output_reports
+                                ],
+                            },
+                        )
+                        per_out_digest = store.store_stage_output(
+                            per_out_tmp, "per_output_check", stage_dir / "per_output_check.json"
+                        )
+                        stage_outputs.append(per_out_digest)
                     if corr_report is not None:
                         atomic_write_json(corr_tmp, corr_report.model_dump(mode="json"))
                         corr_digest = store.store_stage_output(
@@ -770,6 +944,8 @@ def run_quantize_stage(
                     duration_sec=m_duration,
                     rerun_comparison=rerun_cmp,
                     variants=[variant_record],
+                    output_tensors=output_reports,
+                    collapse_detected=collapse_detected,
                 )
                 atomic_write_json(
                     stage_dir / "manifest.json", stage_manifest.model_dump(mode="json")
@@ -778,7 +954,7 @@ def run_quantize_stage(
 
                 variant_records.append(variant_record)
                 agg_outputs.append(variant_digest)
-                sub_stages_meta[stage_name] = {
+                mode_meta: dict[str, Any] = {
                     "duration_sec": m_duration,
                     "cache_hit": mode_cache_hit,
                     "stage_input_hash": mode_cache_key,
@@ -786,6 +962,12 @@ def run_quantize_stage(
                     "mcu_deployable": check_report.mcu_deployable,
                     "compression_ratio": compression_ratio,
                 }
+                if output_reports is not None:
+                    mode_meta["output_tensors"] = [
+                        r.model_dump(mode="json") for r in output_reports
+                    ]
+                    mode_meta["collapse_detected"] = bool(collapse_detected)
+                sub_stages_meta[stage_name] = mode_meta
             except EdgeForgeConvertError as exc:
                 ArtifactStore.cleanup_temp_files(*mode_temps)
                 mode_err = exc.structured_error
@@ -852,6 +1034,11 @@ def run_quantize_stage(
             duration_sec=total_duration,
             rerun_comparison=agg_rerun_cmp,
             variants=variant_records,
+            collapse_detected=(
+                any(bool(m.get("collapse_detected")) for m in sub_stages_meta.values())
+                if is_multi_output
+                else None
+            ),
         )
         atomic_write_json(agg_dir / "manifest.json", agg_manifest.model_dump(mode="json"))
         (agg_dir / "error.json").unlink(missing_ok=True)

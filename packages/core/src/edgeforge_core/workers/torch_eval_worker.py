@@ -17,14 +17,30 @@ from edgeforge_core.preprocess import load_npy_float32, transpose_nhwc_to_nchw
 from edgeforge_core.provenance import utc_now_iso
 from edgeforge_core.stages.runner import TorchEvalWorkerRequest, WorkerJsonLineEvent
 from edgeforge_core.workers import redirect_framework_io, seed_worker_rngs
+from edgeforge_core.workers._onnx2tf_utils import save_npz_atomic
 from edgeforge_core.zoo.entrypoints import (
     TEST_FIXTURE_EVAL_ENTRYPOINTS,
     PyTorchEntrypointError,
     ensure_pytorch_entrypoint_enabled,
     eval_tiny_cnn_nchw,
+    eval_tiny_det_split_nchw,
     load_tiny_cnn_weights,
+    load_tiny_det_weights,
     resolve_pytorch_entrypoint,
 )
+
+_DET_FIXTURE_ENTRYPOINTS: frozenset[str] = frozenset({"tiny_det_split_test", "collapsed_det_test"})
+
+
+def _map_multi_output_arrays(
+    arrays: list[NDArray[np.float32]],
+    output_specs: list[dict[str, Any]] | None,
+) -> dict[str, NDArray[np.float32]]:
+    if not output_specs:
+        return {f"output_{idx}": arr for idx, arr in enumerate(arrays)}
+    if len(arrays) == len(output_specs):
+        return {str(spec["name"]): arrays[idx] for idx, spec in enumerate(output_specs)}
+    return {f"output_{idx}": arr for idx, arr in enumerate(arrays)}
 
 
 def _emit(
@@ -77,7 +93,7 @@ def _try_import_torch() -> tuple[Any, Any | None] | None:
 def _run_fixture_eval(req: TorchEvalWorkerRequest, log_path: Path) -> int:
     seed_worker_rngs(req.seed)
     t0 = time.monotonic()
-    weights = load_tiny_cnn_weights(Path(req.weights_path))
+    entrypoint_name = req.entrypoint.split(":")[-1]
     sample_shape_nhwc, flat_nhwc = load_npy_float32(Path(req.samples_npy_path))
     n, h, w, c = sample_shape_nhwc
     if req.layout_source == "NCHW":
@@ -86,28 +102,54 @@ def _run_fixture_eval(req: TorchEvalWorkerRequest, log_path: Path) -> int:
         batch_shape_src, flat_src = (n, h, w, c), flat_nhwc
 
     _emit("progress", {"message": f"Evaluating fixture source FP32 baseline across {n} samples"})
-    out_shape, flat_logits = eval_tiny_cnn_nchw(batch_shape_src, flat_src, weights)
-    logits_arr = np.asarray(flat_logits, dtype=np.float32).reshape(out_shape)
-    _save_npy_atomic(Path(req.output_logits_npy_path), logits_arr)
+    result_payload: dict[str, Any] = {
+        "source_execution_device": "cpu",
+        "num_samples": n,
+        "tool_versions": {
+            "python": platform.python_version(),
+            "torch": "2.4.1-fixture",
+        },
+    }
+    if entrypoint_name in _DET_FIXTURE_ENTRYPOINTS or req.output_tensors_npz_path is not None:
+        weights = load_tiny_det_weights(Path(req.weights_path))
+        b_shape, flat_boxes, s_shape, flat_scores = eval_tiny_det_split_nchw(
+            batch_shape_src, flat_src, weights
+        )
+        boxes_arr = np.asarray(flat_boxes, dtype=np.float32).reshape(b_shape)
+        scores_arr = np.asarray(flat_scores, dtype=np.float32).reshape(s_shape)
+        npz_path_str = req.output_tensors_npz_path or str(
+            Path(req.output_logits_npy_path).with_suffix(".npz")
+        )
+        boxes_name = "boxes"
+        scores_name = "scores"
+        if req.output_specs:
+            for spec in req.output_specs:
+                role = spec.get("role")
+                if role == "boxes_norm":
+                    boxes_name = str(spec["name"])
+                elif role == "class_scores":
+                    scores_name = str(spec["name"])
+        save_npz_atomic(
+            Path(npz_path_str),
+            {boxes_name: boxes_arr, scores_name: scores_arr},
+        )
+        result_payload["output_tensors_npz_path"] = npz_path_str
+        result_payload["output_logits_npy_path"] = req.output_logits_npy_path
+    else:
+        weights = load_tiny_cnn_weights(Path(req.weights_path))
+        out_shape, flat_logits = eval_tiny_cnn_nchw(batch_shape_src, flat_src, weights)
+        logits_arr = np.asarray(flat_logits, dtype=np.float32).reshape(out_shape)
+        _save_npy_atomic(Path(req.output_logits_npy_path), logits_arr)
+        result_payload["output_logits_npy_path"] = req.output_logits_npy_path
+
     wall_sec = round(max(0.0, time.monotonic() - t0), 4)
+    result_payload["eval_wall_time_sec"] = wall_sec
 
     _append_log(
         log_path,
         f"evaluate_source_fp32 fixture completed: samples={n} device=cpu wall={wall_sec}s",
     )
-    _emit(
-        "result",
-        {
-            "source_execution_device": "cpu",
-            "eval_wall_time_sec": wall_sec,
-            "num_samples": n,
-            "output_logits_npy_path": req.output_logits_npy_path,
-            "tool_versions": {
-                "python": platform.python_version(),
-                "torch": "2.4.1-fixture",
-            },
-        },
-    )
+    _emit("result", result_payload)
     return 0
 
 
@@ -162,15 +204,34 @@ def _run_torch_eval(
         model.to(device)
 
         batch_outputs: list[NDArray[np.float32]] = []
+        multi_batch_outputs: list[list[NDArray[np.float32]]] = []
+        is_multi_output = req.output_tensors_npz_path is not None
         with torch_mod.no_grad():
             for start in range(0, num_samples, req.batch_size):
                 end = min(start + req.batch_size, num_samples)
                 batch_tensor = torch_mod.from_numpy(samples_src[start:end]).to(device)
-                out_tensor = model(batch_tensor)
-                batch_outputs.append(out_tensor.detach().cpu().numpy().astype(np.float32))
-        logits_arr = np.concatenate(batch_outputs, axis=0).astype(np.float32)
+                out_val = model(batch_tensor)
+                if is_multi_output:
+                    tensors = list(out_val) if isinstance(out_val, tuple | list) else [out_val]
+                    if not multi_batch_outputs:
+                        multi_batch_outputs = [[] for _ in tensors]
+                    for out_idx, t_out in enumerate(tensors):
+                        multi_batch_outputs[out_idx].append(
+                            t_out.detach().cpu().numpy().astype(np.float32)
+                        )
+                else:
+                    batch_outputs.append(out_val.detach().cpu().numpy().astype(np.float32))
 
-    _save_npy_atomic(Path(req.output_logits_npy_path), logits_arr)
+        if is_multi_output and req.output_tensors_npz_path is not None:
+            concat_arrays = [
+                np.concatenate(parts, axis=0).astype(np.float32) for parts in multi_batch_outputs
+            ]
+            arrays_by_name = _map_multi_output_arrays(concat_arrays, req.output_specs)
+            save_npz_atomic(Path(req.output_tensors_npz_path), arrays_by_name)
+        else:
+            logits_arr = np.concatenate(batch_outputs, axis=0).astype(np.float32)
+            _save_npy_atomic(Path(req.output_logits_npy_path), logits_arr)
+
     wall_sec = round(max(0.0, time.monotonic() - t0), 4)
 
     tool_versions: dict[str, str] = {
@@ -185,16 +246,16 @@ def _run_torch_eval(
         f"evaluate_source_fp32 completed: samples={num_samples} device={device_name} "
         f"wall={wall_sec}s",
     )
-    _emit(
-        "result",
-        {
-            "source_execution_device": device_name,
-            "eval_wall_time_sec": wall_sec,
-            "num_samples": num_samples,
-            "output_logits_npy_path": req.output_logits_npy_path,
-            "tool_versions": tool_versions,
-        },
-    )
+    result_data: dict[str, Any] = {
+        "source_execution_device": device_name,
+        "eval_wall_time_sec": wall_sec,
+        "num_samples": num_samples,
+        "output_logits_npy_path": req.output_logits_npy_path,
+        "tool_versions": tool_versions,
+    }
+    if req.output_tensors_npz_path is not None:
+        result_data["output_tensors_npz_path"] = req.output_tensors_npz_path
+    _emit("result", result_data)
     return 0
 
 

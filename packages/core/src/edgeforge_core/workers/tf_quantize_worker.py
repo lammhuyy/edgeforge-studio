@@ -6,7 +6,6 @@ import argparse
 import json
 import os
 import platform
-import shutil
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -25,7 +24,13 @@ from edgeforge_core.tflite_flatbuffer import (
     build_minimal_tflite_flatbuffer,
 )
 from edgeforge_core.workers import redirect_framework_io, seed_worker_rngs
-from edgeforge_core.zoo.entrypoints import eval_tiny_cnn_nhwc
+from edgeforge_core.workers._onnx2tf_utils import (
+    convert_onnx_to_saved_model_offline,
+    extract_converter_error_details,
+    match_and_normalize_tflite_outputs,
+    save_npz_atomic,
+)
+from edgeforge_core.zoo.entrypoints import eval_tiny_cnn_nhwc, eval_tiny_det_split_nhwc
 
 
 def _emit(
@@ -115,6 +120,67 @@ def _run_tflite_cpu_inference(
         else:
             outputs.append(np.array(raw_out, dtype=np.float32))
     return np.concatenate(outputs, axis=0).astype(np.float32)
+
+
+def _run_tflite_cpu_multi_output_inference(
+    tf_mod: Any,
+    model_path: Path,
+    samples_nhwc: NDArray[np.float32],
+    output_specs: list[dict[str, Any]],
+) -> tuple[dict[str, NDArray[np.float32]], dict[str, NDArray[Any]]]:
+    """Run CPU TFLite interpreter returning matched dequantized & raw quantized outputs."""
+    interpreter = tf_mod.lite.Interpreter(model_path=str(model_path))
+    interpreter.allocate_tensors()
+    in_details = interpreter.get_input_details()[0]
+    all_out_details = interpreter.get_output_details()
+    in_dtype = in_details["dtype"]
+    in_scale, in_zp = in_details.get("quantization", (0.0, 0))
+
+    raw_batches: list[list[NDArray[Any]]] = [[] for _ in all_out_details]
+    deq_batches: list[list[NDArray[np.float32]]] = [[] for _ in all_out_details]
+    for idx in range(int(samples_nhwc.shape[0])):
+        sample_i = np.ascontiguousarray(samples_nhwc[idx : idx + 1], dtype=np.float32)
+        if in_dtype == np.int8 and in_scale and in_scale > 0.0:
+            quantized = np.clip(np.rint(sample_i / float(in_scale) + int(in_zp)), -128, 127).astype(
+                np.int8
+            )
+            interpreter.set_tensor(in_details["index"], quantized)
+        elif in_dtype == np.uint8 and in_scale and in_scale > 0.0:
+            quantized = np.clip(np.rint(sample_i / float(in_scale) + int(in_zp)), 0, 255).astype(
+                np.uint8
+            )
+            interpreter.set_tensor(in_details["index"], quantized)
+        else:
+            interpreter.set_tensor(in_details["index"], sample_i.astype(in_dtype))
+        interpreter.invoke()
+
+        for out_i, detail in enumerate(all_out_details):
+            raw_out = np.array(interpreter.get_tensor(detail["index"]), copy=True)
+            out_dtype = detail["dtype"]
+            out_scale, out_zp = detail.get("quantization", (0.0, 0))
+            raw_batches[out_i].append(raw_out)
+            if out_dtype in (np.int8, np.uint8) and out_scale and out_scale > 0.0:
+                deq = (
+                    (raw_out.astype(np.float32) - np.float32(out_zp)) * np.float32(out_scale)
+                ).astype(np.float32)
+                deq_batches[out_i].append(deq)
+            else:
+                deq_batches[out_i].append(np.array(raw_out, dtype=np.float32))
+
+    raw_list = [
+        (str(detail["name"]), np.concatenate(raw_batches[out_i], axis=0))
+        for out_i, detail in enumerate(all_out_details)
+    ]
+    deq_list = [
+        (str(detail["name"]), np.concatenate(deq_batches[out_i], axis=0))
+        for out_i, detail in enumerate(all_out_details)
+    ]
+    raw_matched = match_and_normalize_tflite_outputs(raw_list, output_specs)
+    deq_matched = match_and_normalize_tflite_outputs(deq_list, output_specs)
+    return (
+        {k: v[1].astype(np.float32) for k, v in deq_matched.items()},
+        {k: v[1] for k, v in raw_matched.items()},
+    )
 
 
 def _build_fixture_tflite_for_mode(
@@ -288,12 +354,204 @@ def _build_fixture_tflite_for_mode(
     )
 
 
+def _build_fixture_det_tflite_for_mode(
+    req: QuantizeWorkerRequest,
+    *,
+    boxes_shape: list[int],
+    scores_shape: list[int],
+    boxes_name: str = "boxes",
+    scores_name: str = "scores",
+    collapse_scores: bool = False,
+) -> bytes:
+    """Create a 2-output TFLite v3 FlatBuffer for synthetic detection quantization fixtures."""
+    if req.mode == "fp16":
+        return build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(name="input", shape=req.input_shape_nhwc, dtype="FLOAT32"),
+                FlatBufferTensorSpec(
+                    name="w_fp16", shape=[8, 3, 3, 3], dtype="FLOAT16", buffer_bytes=b"\x00" * 432
+                ),
+                FlatBufferTensorSpec(name="w_fp32", shape=[8, 3, 3, 3], dtype="FLOAT32"),
+                FlatBufferTensorSpec(name=boxes_name, shape=boxes_shape, dtype="FLOAT32"),
+                FlatBufferTensorSpec(name=scores_name, shape=scores_shape, dtype="FLOAT32"),
+            ],
+            operators=[
+                FlatBufferOperatorSpec(opcode_name="DEQUANTIZE", inputs=[1], outputs=[2]),
+                FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[0, 2], outputs=[3]),
+                FlatBufferOperatorSpec(opcode_name="RELU", inputs=[3], outputs=[4]),
+            ],
+            subgraph_inputs=[0],
+            subgraph_outputs=[3, 4],
+        )
+
+    io_dt = req.io_type.upper()
+    in_zp = -128 if io_dt == "INT8" else 0
+    scores_scale = 2.57 if collapse_scores else 0.003921569
+    return build_minimal_tflite_flatbuffer(
+        tensors=[
+            FlatBufferTensorSpec(
+                name="input",
+                shape=req.input_shape_nhwc,
+                dtype=io_dt,
+                scales=[0.003921569] if io_dt != "FLOAT32" else [],
+                zero_points=[in_zp] if io_dt != "FLOAT32" else [],
+            ),
+            FlatBufferTensorSpec(
+                name="w_i8",
+                shape=[8, 3, 3, 3],
+                dtype="INT8",
+                scales=[0.02] * 8,
+                zero_points=[0] * 8,
+                buffer_bytes=b"\x01" * 216,
+            ),
+            FlatBufferTensorSpec(
+                name=boxes_name,
+                shape=boxes_shape,
+                dtype=io_dt,
+                scales=[0.004] if io_dt != "FLOAT32" else [],
+                zero_points=[in_zp] if io_dt != "FLOAT32" else [],
+            ),
+            FlatBufferTensorSpec(
+                name=scores_name,
+                shape=scores_shape,
+                dtype=io_dt,
+                scales=[scores_scale] if io_dt != "FLOAT32" else [],
+                zero_points=[in_zp] if io_dt != "FLOAT32" else [],
+            ),
+        ],
+        operators=[
+            FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[0, 1], outputs=[2]),
+            FlatBufferOperatorSpec(opcode_name="RELU", inputs=[2], outputs=[3]),
+        ],
+        subgraph_inputs=[0],
+        subgraph_outputs=[2, 3],
+    )
+
+
+def _quantize_probe_array(
+    arr: NDArray[np.float32],
+    *,
+    io_type: str,
+    scale: float,
+    zero_point: int,
+    collapsed: bool = False,
+) -> tuple[NDArray[Any], NDArray[np.float32]]:
+    q_dtype: Any = np.uint8 if io_type == "uint8" else np.int8
+    lo, hi = (0, 255) if io_type == "uint8" else (-128, 127)
+    if collapsed:
+        raw_q = np.full(arr.shape, zero_point, dtype=q_dtype)
+    else:
+        raw_q = np.clip(np.rint(arr / scale) + zero_point, lo, hi).astype(q_dtype)
+    deq = ((raw_q.astype(np.float32) - np.float32(zero_point)) * np.float32(scale)).astype(
+        np.float32
+    )
+    return raw_q, deq
+
+
 def _run_fixture_quantize(req: QuantizeWorkerRequest, raw_onnx: bytes, log_path: Path) -> int:
     seed_worker_rngs(req.seed)
     onnx_meta = json.loads(raw_onnx[6:].decode("utf-8"))
     weights = onnx_meta["weights"]
     entrypoint_name = req.entrypoint.split(":")[-1]
     _emit(req.stage, "progress", {"message": f"Quantizing fixture model for mode={req.mode}"})
+
+    is_det_fixture = onnx_meta.get("kind") == "yolo_split_norm" or entrypoint_name in (
+        "tiny_det_split_test",
+        "collapsed_det_test",
+    )
+    if is_det_fixture:
+        out_names = list(onnx_meta.get("output_names") or ["boxes", "scores"])
+        boxes_name, scores_name = out_names[0], out_names[1]
+        output_shapes = onnx_meta.get("output_shapes") or {}
+        b_shape_1 = list(output_shapes.get(boxes_name, [1, 4, int(weights["num_anchors"])]))
+        s_shape_1 = list(
+            output_shapes.get(
+                scores_name, [1, int(weights["num_classes"]), int(weights["num_anchors"])]
+            )
+        )
+        collapse_scores = bool(
+            (entrypoint_name == "collapsed_det_test" or weights.get("collapse_scores"))
+            and req.mode == "int8_full"
+        )
+        tflite_bytes = _build_fixture_det_tflite_for_mode(
+            req,
+            boxes_shape=b_shape_1,
+            scores_shape=s_shape_1,
+            boxes_name=boxes_name,
+            scores_name=scores_name,
+            collapse_scores=collapse_scores,
+        )
+        atomic_write_bytes(Path(req.output_artifact_path), tflite_bytes)
+
+        if req.fp32_outputs_npz_path and req.variant_outputs_npz_path:
+            sample_shape_nhwc, flat_nhwc = load_npy_float32(Path(req.sanity_samples_npy_path))
+            det_n, det_h, det_w, det_c = sample_shape_nhwc
+            b_shape, b_flat, s_shape, s_flat = eval_tiny_det_split_nhwc(
+                (det_n, det_h, det_w, det_c), flat_nhwc, weights
+            )
+            fp32_boxes = np.asarray(b_flat, dtype=np.float32).reshape(b_shape)
+            fp32_scores = np.asarray(s_flat, dtype=np.float32).reshape(s_shape)
+            fp32_npz_path = Path(req.fp32_outputs_npz_path)
+            if not fp32_npz_path.is_file():
+                save_npz_atomic(fp32_npz_path, {boxes_name: fp32_boxes, scores_name: fp32_scores})
+
+            if req.mode == "fp16":
+                deq_boxes = fp32_boxes.astype(np.float16).astype(np.float32)
+                deq_scores = fp32_scores.astype(np.float16).astype(np.float32)
+                save_npz_atomic(
+                    Path(req.variant_outputs_npz_path),
+                    {boxes_name: deq_boxes, scores_name: deq_scores},
+                )
+                if req.variant_quantized_outputs_npz_path:
+                    save_npz_atomic(
+                        Path(req.variant_quantized_outputs_npz_path),
+                        {boxes_name: deq_boxes, scores_name: deq_scores},
+                    )
+            else:
+                zp = -128 if req.io_type == "int8" else 0
+                raw_boxes, deq_boxes = _quantize_probe_array(
+                    fp32_boxes, io_type=req.io_type, scale=0.004, zero_point=zp, collapsed=False
+                )
+                raw_scores, deq_scores = _quantize_probe_array(
+                    fp32_scores,
+                    io_type=req.io_type,
+                    scale=(2.57 if collapse_scores else 0.003921569),
+                    zero_point=zp,
+                    collapsed=collapse_scores,
+                )
+                save_npz_atomic(
+                    Path(req.variant_outputs_npz_path),
+                    {boxes_name: deq_boxes, scores_name: deq_scores},
+                )
+                if req.variant_quantized_outputs_npz_path:
+                    save_npz_atomic(
+                        Path(req.variant_quantized_outputs_npz_path),
+                        {boxes_name: raw_boxes, scores_name: raw_scores},
+                    )
+
+        _append_log(
+            log_path,
+            f"{req.stage} split-head fixture quantization completed (mode={req.mode})",
+        )
+        _emit(
+            req.stage,
+            "result",
+            {
+                "tool_versions": {
+                    "python": platform.python_version(),
+                    "tensorflow": "2.18.0-fixture",
+                    "onnx2tf": "1.26.3-fixture",
+                    "onnxruntime": "1.19.2-fixture",
+                },
+                "output_artifact_path": req.output_artifact_path,
+                "fp32_outputs_npy_path": req.fp32_outputs_npy_path,
+                "variant_outputs_npy_path": req.variant_outputs_npy_path,
+                "fp32_outputs_npz_path": req.fp32_outputs_npz_path,
+                "variant_outputs_npz_path": req.variant_outputs_npz_path,
+                "variant_quantized_outputs_npz_path": req.variant_quantized_outputs_npz_path,
+            },
+        )
+        return 0
 
     tflite_bytes = _build_fixture_tflite_for_mode(
         req,
@@ -333,6 +591,9 @@ def _run_fixture_quantize(req: QuantizeWorkerRequest, raw_onnx: bytes, log_path:
             "output_artifact_path": req.output_artifact_path,
             "fp32_outputs_npy_path": req.fp32_outputs_npy_path,
             "variant_outputs_npy_path": req.variant_outputs_npy_path,
+            "fp32_outputs_npz_path": req.fp32_outputs_npz_path,
+            "variant_outputs_npz_path": req.variant_outputs_npz_path,
+            "variant_quantized_outputs_npz_path": req.variant_quantized_outputs_npz_path,
         },
     )
     return 0
@@ -352,7 +613,7 @@ def _run_tf_quantize(
     out_tflite_path = Path(req.output_artifact_path).resolve()
 
     if (
-        entrypoint_name in ("leaky_int8_op_test", "broken_quant_params_test")
+        entrypoint_name in ("leaky_int8_op_test", "broken_quant_params_test", "collapsed_det_test")
         and req.mode == "int8_full"
     ):
         _emit(
@@ -360,24 +621,79 @@ def _run_tf_quantize(
             "progress",
             {"message": f"Synthesizing negative-test FlatBuffer for {entrypoint_name}"},
         )
-        tflite_bytes = _build_fixture_tflite_for_mode(
-            req,
-            leaky=(entrypoint_name == "leaky_int8_op_test"),
-            invalid_quant_params=(entrypoint_name == "broken_quant_params_test"),
-        )
-        atomic_write_bytes(out_tflite_path, tflite_bytes)
-        if req.fp32_outputs_npy_path and req.variant_outputs_npy_path:
-            samples_nhwc = np.load(req.sanity_samples_npy_path, allow_pickle=False).astype(
-                np.float32
+        if (
+            entrypoint_name == "collapsed_det_test"
+            and req.output_specs
+            and len(req.output_specs) >= 2
+        ):
+            b_spec, s_spec = req.output_specs[0], req.output_specs[1]
+            b_name, s_name = str(b_spec["name"]), str(s_spec["name"])
+            b_shape = [int(d) for d in b_spec["shape"]]
+            s_shape = [int(d) for d in s_spec["shape"]]
+            tflite_bytes = _build_fixture_det_tflite_for_mode(
+                req,
+                boxes_shape=b_shape,
+                scores_shape=s_shape,
+                boxes_name=b_name,
+                scores_name=s_name,
+                collapse_scores=True,
             )
-            with redirect_framework_io(log_path):
-                fp32_out_path = Path(req.fp32_outputs_npy_path)
-                if not fp32_out_path.is_file():
-                    fp32_out = _run_tflite_cpu_inference(tf, fp32_tflite_path, samples_nhwc)
-                    _save_npy_atomic(fp32_out_path, fp32_out)
-                else:
-                    fp32_out = np.load(fp32_out_path, allow_pickle=False).astype(np.float32)
-            _save_npy_atomic(Path(req.variant_outputs_npy_path), fp32_out)
+            atomic_write_bytes(out_tflite_path, tflite_bytes)
+            if req.fp32_outputs_npz_path and req.variant_outputs_npz_path:
+                samples_nhwc = np.load(req.sanity_samples_npy_path, allow_pickle=False).astype(
+                    np.float32
+                )
+                with redirect_framework_io(log_path):
+                    fp32_npz_path = Path(req.fp32_outputs_npz_path)
+                    if not fp32_npz_path.is_file():
+                        fp32_deq, _ = _run_tflite_cpu_multi_output_inference(
+                            tf, fp32_tflite_path, samples_nhwc, req.output_specs
+                        )
+                        save_npz_atomic(fp32_npz_path, fp32_deq)
+                    else:
+                        with np.load(fp32_npz_path, allow_pickle=False) as loaded_npz:
+                            fp32_deq = {
+                                k: np.asarray(loaded_npz[k], dtype=np.float32)
+                                for k in loaded_npz.files
+                            }
+                zp = -128 if req.io_type == "int8" else 0
+                raw_boxes, deq_boxes = _quantize_probe_array(
+                    fp32_deq[b_name],
+                    io_type=req.io_type,
+                    scale=0.004,
+                    zero_point=zp,
+                    collapsed=False,
+                )
+                raw_scores, deq_scores = _quantize_probe_array(
+                    fp32_deq[s_name], io_type=req.io_type, scale=2.57, zero_point=zp, collapsed=True
+                )
+                save_npz_atomic(
+                    Path(req.variant_outputs_npz_path), {b_name: deq_boxes, s_name: deq_scores}
+                )
+                if req.variant_quantized_outputs_npz_path:
+                    save_npz_atomic(
+                        Path(req.variant_quantized_outputs_npz_path),
+                        {b_name: raw_boxes, s_name: raw_scores},
+                    )
+        else:
+            tflite_bytes = _build_fixture_tflite_for_mode(
+                req,
+                leaky=(entrypoint_name == "leaky_int8_op_test"),
+                invalid_quant_params=(entrypoint_name == "broken_quant_params_test"),
+            )
+            atomic_write_bytes(out_tflite_path, tflite_bytes)
+            if req.fp32_outputs_npy_path and req.variant_outputs_npy_path:
+                samples_nhwc = np.load(req.sanity_samples_npy_path, allow_pickle=False).astype(
+                    np.float32
+                )
+                with redirect_framework_io(log_path):
+                    fp32_out_path = Path(req.fp32_outputs_npy_path)
+                    if not fp32_out_path.is_file():
+                        fp32_out = _run_tflite_cpu_inference(tf, fp32_tflite_path, samples_nhwc)
+                        _save_npy_atomic(fp32_out_path, fp32_out)
+                    else:
+                        fp32_out = np.load(fp32_out_path, allow_pickle=False).astype(np.float32)
+                _save_npy_atomic(Path(req.variant_outputs_npy_path), fp32_out)
         _append_log(log_path, f"{req.stage} emitted negative test artifact for {entrypoint_name}")
         _emit(
             req.stage,
@@ -392,42 +708,31 @@ def _run_tf_quantize(
                 "output_artifact_path": req.output_artifact_path,
                 "fp32_outputs_npy_path": req.fp32_outputs_npy_path,
                 "variant_outputs_npy_path": req.variant_outputs_npy_path,
+                "fp32_outputs_npz_path": req.fp32_outputs_npz_path,
+                "variant_outputs_npz_path": req.variant_outputs_npz_path,
+                "variant_quantized_outputs_npz_path": req.variant_quantized_outputs_npz_path,
             },
         )
         return 0
 
     work_dir = (out_tflite_path.parent / f"onnx2tf_{req.mode}_work").resolve()
-    work_dir.mkdir(parents=True, exist_ok=True)
-    # Copy input ONNX into scratch work_dir so onnx2tf never mutates immutable convert artifacts.
-    work_onnx_path = work_dir / onnx_path.name
-    shutil.copyfile(onnx_path, work_onnx_path)
 
-    # Provide onnx2tf's default offline calibration tensor to guarantee zero network access.
-    dummy_calib_path = work_dir / "calibration_image_sample_data_20x128x128x3_float32.npy"
-    dummy_rng = np.random.default_rng(req.seed)
-    dummy_calib = dummy_rng.random((20, 128, 128, 3), dtype=np.float32)
-    with dummy_calib_path.open("wb") as calib_fh:
-        np.save(calib_fh, dummy_calib, allow_pickle=False)
-
-    _emit(req.stage, "progress", {"message": f"Exporting SavedModel for mode={req.mode}"})
+    _emit(req.stage, "progress", {"message": f"Exporting SavedModel offline for mode={req.mode}"})
     with redirect_framework_io(log_path):
-        prev_cwd = Path.cwd()
-        os.chdir(work_dir)
-        try:
-            onnx2tf.convert(
-                input_onnx_file_path=str(work_onnx_path),
-                output_folder_path=str(work_dir),
-                batch_size=int(req.input_shape_nhwc[0]),
-                non_verbose=True,
-            )
-        finally:
-            os.chdir(prev_cwd)
-
-        _emit(
-            req.stage,
-            "progress",
-            {"message": f"Running TFLiteConverter quantization for mode={req.mode}"},
+        convert_onnx_to_saved_model_offline(
+            onnx2tf,
+            onnx_path=onnx_path,
+            saved_model_dir=work_dir,
+            batch_size=int(req.input_shape_nhwc[0]),
+            seed=req.seed,
         )
+
+    _emit(
+        req.stage,
+        "progress",
+        {"message": f"Running TFLiteConverter quantization for mode={req.mode}"},
+    )
+    with redirect_framework_io(log_path):
         converter = tf.lite.TFLiteConverter.from_saved_model(str(work_dir))
         converter.optimizations = [tf.lite.Optimize.DEFAULT]
 
@@ -467,7 +772,32 @@ def _run_tf_quantize(
         tflite_bytes = bytes(converter.convert())
         atomic_write_bytes(out_tflite_path, tflite_bytes)
 
-    if req.mode != "fp16" and req.fp32_outputs_npy_path and req.variant_outputs_npy_path:
+    if (
+        req.output_specs
+        and len(req.output_specs) > 1
+        and req.fp32_outputs_npz_path
+        and req.variant_outputs_npz_path
+    ):
+        _emit(
+            req.stage,
+            "progress",
+            {"message": f"Running multi-output CPU probe inference for mode={req.mode}"},
+        )
+        samples_nhwc = np.load(req.sanity_samples_npy_path, allow_pickle=False).astype(np.float32)
+        with redirect_framework_io(log_path):
+            fp32_npz_path = Path(req.fp32_outputs_npz_path)
+            if not fp32_npz_path.is_file():
+                fp32_deq, _ = _run_tflite_cpu_multi_output_inference(
+                    tf, fp32_tflite_path, samples_nhwc, req.output_specs
+                )
+                save_npz_atomic(fp32_npz_path, fp32_deq)
+            var_deq, var_raw = _run_tflite_cpu_multi_output_inference(
+                tf, out_tflite_path, samples_nhwc, req.output_specs
+            )
+            save_npz_atomic(Path(req.variant_outputs_npz_path), var_deq)
+            if req.variant_quantized_outputs_npz_path:
+                save_npz_atomic(Path(req.variant_quantized_outputs_npz_path), var_raw)
+    elif req.mode != "fp16" and req.fp32_outputs_npy_path and req.variant_outputs_npy_path:
         _emit(
             req.stage,
             "progress",
@@ -502,6 +832,9 @@ def _run_tf_quantize(
             "output_artifact_path": req.output_artifact_path,
             "fp32_outputs_npy_path": req.fp32_outputs_npy_path,
             "variant_outputs_npy_path": req.variant_outputs_npy_path,
+            "fp32_outputs_npz_path": req.fp32_outputs_npz_path,
+            "variant_outputs_npz_path": req.variant_outputs_npz_path,
+            "variant_quantized_outputs_npz_path": req.variant_quantized_outputs_npz_path,
         },
     )
     return 0
@@ -549,15 +882,7 @@ def main(argv: list[str] | None = None) -> int:
         _emit(
             req.stage,
             "error",
-            {
-                "op_name_if_known": None,
-                "message": f"{req.stage} failed: {err_text}",
-                "log_excerpt": err_text,
-                "remediation": (
-                    f"Inspect {req.stage} stage.log for TFLiteConverter or onnx2tf "
-                    "quantization diagnostics."
-                ),
-            },
+            extract_converter_error_details(exc, stage=req.stage, log_path=log_path),
         )
         return 1
 

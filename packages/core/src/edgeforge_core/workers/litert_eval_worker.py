@@ -8,7 +8,7 @@ import multiprocessing
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -16,7 +16,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from edgeforge_core.provenance import VariantName
-from edgeforge_core.zoo.entrypoints import eval_tiny_cnn_nhwc, load_tiny_cnn_weights
+from edgeforge_core.workers._onnx2tf_utils import match_and_normalize_tflite_outputs
+from edgeforge_core.zoo.entrypoints import (
+    eval_tiny_cnn_nhwc,
+    eval_tiny_det_split_nhwc,
+    load_tiny_cnn_weights,
+    load_tiny_det_weights,
+)
 
 CPU_ENV_OVERRIDES: dict[str, str] = {
     "CUDA_VISIBLE_DEVICES": "",
@@ -33,8 +39,11 @@ _KNOWN_FIXTURE_ENTRYPOINTS: frozenset[str] = frozenset(
         "leaky_int8_op_test",
         "broken_quant_params_test",
         "broken_corr_sanity_test",
+        "tiny_det_split_test",
+        "collapsed_det_test",
     }
 )
+_DET_FIXTURE_ENTRYPOINTS: frozenset[str] = frozenset({"tiny_det_split_test", "collapsed_det_test"})
 
 
 @dataclass(frozen=True)
@@ -59,7 +68,11 @@ class _WorkerState:
     in_zp: int = 0
     out_scale: float = 0.0
     out_zp: int = 0
+    output_details_list: list[tuple[int, str, np.dtype[Any], float, int]] = field(
+        default_factory=list
+    )
     fixture_variant: VariantName = "fp32"
+    fixture_entrypoint: str = ""
     fixture_weights: dict[str, Any] | None = None
 
 
@@ -140,7 +153,10 @@ def init_litert_worker(
                 f"Unknown fixture entrypoint {fixture_context.entrypoint!r}; "
                 "real models must execute via ai_edge_litert.interpreter.Interpreter."
             )
-        weights = load_tiny_cnn_weights(Path(fixture_context.weights_path))
+        if entrypoint_name in _DET_FIXTURE_ENTRYPOINTS:
+            weights = load_tiny_det_weights(Path(fixture_context.weights_path))
+        else:
+            weights = load_tiny_cnn_weights(Path(fixture_context.weights_path))
         io_dt = (
             np.dtype(np.int8) if fixture_context.variant == "int8_full" else np.dtype(np.float32)
         )
@@ -150,6 +166,7 @@ def init_litert_worker(
             input_dtype=io_dt,
             output_dtype=io_dt,
             fixture_variant=fixture_context.variant,
+            fixture_entrypoint=entrypoint_name,
             fixture_weights=weights,
         )
         return
@@ -160,9 +177,14 @@ def init_litert_worker(
     interpreter = Interpreter(model_path=str(model_file), num_threads=1)
     interpreter.allocate_tensors()
     in_details = interpreter.get_input_details()[0]
-    out_details = interpreter.get_output_details()[0]
+    all_out_details = interpreter.get_output_details()
+    out_details = all_out_details[0]
     in_scale, in_zp = _extract_affine_params(in_details)
     out_scale, out_zp = _extract_affine_params(out_details)
+    out_list: list[tuple[int, str, np.dtype[Any], float, int]] = []
+    for d in all_out_details:
+        d_scale, d_zp = _extract_affine_params(d)
+        out_list.append((int(d["index"]), str(d["name"]), np.dtype(d["dtype"]), d_scale, d_zp))
 
     _WORKER_STATE = _WorkerState(
         mode="litert",
@@ -176,6 +198,7 @@ def init_litert_worker(
         in_zp=in_zp,
         out_scale=out_scale,
         out_zp=out_zp,
+        output_details_list=out_list,
     )
 
 
@@ -330,3 +353,164 @@ def evaluate_tflite_in_pool(
     if all_logits is None:
         raise RuntimeError(f"No evaluation chunks completed for {tflite_path}.")
     return all_logits, wall_sec, effective_workers
+
+
+def eval_litert_multi_output_chunk(
+    chunk_task: tuple[int, NDArray[np.float32]],
+) -> tuple[int, list[tuple[str, NDArray[np.float32]]], dict[str, set[int]]]:
+    """Evaluate a multi-output chunk on CPU and track unique integer output bins."""
+    if _WORKER_STATE is None:
+        raise RuntimeError("LiteRT worker process has not been initialized.")
+    start_idx, samples_chunk = chunk_task
+    arr = np.ascontiguousarray(samples_chunk, dtype=np.float32)
+    if arr.ndim != 4 or arr.shape[0] <= 0:
+        raise ValueError(f"Expected non-empty 4D NHWC sample chunk, got shape {arr.shape}")
+
+    state = _WORKER_STATE
+    unique_bins: dict[str, set[int]] = {}
+
+    if state.mode == "fixture":
+        if state.fixture_weights is None:
+            raise RuntimeError("Fixture weights missing in LiteRT worker state.")
+        m, h, w, c = (int(dim) for dim in arr.shape)
+        b_shape, flat_boxes, s_shape, flat_scores = eval_tiny_det_split_nhwc(
+            (m, h, w, c),
+            arr.reshape(-1).tolist(),
+            state.fixture_weights,
+        )
+        boxes = np.asarray(flat_boxes, dtype=np.float32).reshape(b_shape)
+        scores = np.asarray(flat_scores, dtype=np.float32).reshape(s_shape)
+        if state.fixture_variant == "fp16":
+            boxes = boxes.astype(np.float16).astype(np.float32)
+            scores = scores.astype(np.float16).astype(np.float32)
+        elif state.fixture_variant in ("int8_dynamic", "int8_full", "int8_full_floatio"):
+            boxes_scale = np.float32(0.004)
+            boxes_zp = -128
+            q_boxes = np.clip(np.rint(boxes / boxes_scale) + boxes_zp, -128, 127).astype(np.int8)
+            unique_bins["boxes"] = {int(v) for v in np.unique(q_boxes).tolist()}
+            boxes = ((q_boxes.astype(np.float32) - boxes_zp) * boxes_scale).astype(np.float32)
+
+            if state.fixture_entrypoint == "collapsed_det_test":
+                # Replicate the naive 2.57 INT8 scale spike where every [0, 1] score collapses to 0.
+                scores_scale = np.float32(2.57)
+                scores_zp = -128
+                q_scores = np.full(scores.shape, scores_zp, dtype=np.int8)
+                unique_bins["scores"] = {scores_zp}
+                scores = np.zeros(scores.shape, dtype=np.float32)
+            else:
+                scores_scale = np.float32(0.003921569)
+                scores_zp = -128
+                q_scores = np.clip(np.rint(scores / scores_scale) + scores_zp, -128, 127).astype(
+                    np.int8
+                )
+                unique_bins["scores"] = {int(v) for v in np.unique(q_scores).tolist()}
+                scores = ((q_scores.astype(np.float32) - scores_zp) * scores_scale).astype(
+                    np.float32
+                )
+        return (
+            start_idx,
+            [
+                ("boxes", np.ascontiguousarray(boxes, dtype=np.float32)),
+                ("scores", np.ascontiguousarray(scores, dtype=np.float32)),
+            ],
+            unique_bins,
+        )
+
+    per_out_batches: list[list[NDArray[np.float32]]] = [[] for _ in state.output_details_list]
+    for _, out_name, out_dt, _, _ in state.output_details_list:
+        if out_dt in (np.dtype(np.int8), np.dtype(np.uint8)):
+            unique_bins[out_name] = set()
+
+    for idx in range(int(arr.shape[0])):
+        sample_i = np.ascontiguousarray(arr[idx : idx + 1], dtype=np.float32)
+        q_in = quantize_input_tensor(
+            sample_i,
+            target_dtype=state.input_dtype,
+            scale=state.in_scale,
+            zero_point=state.in_zp,
+        )
+        state.interpreter.set_tensor(state.input_index, q_in)
+        state.interpreter.invoke()
+        for out_pos, (out_idx, out_name, out_dt, out_scale, out_zp) in enumerate(
+            state.output_details_list
+        ):
+            raw_out = np.array(state.interpreter.get_tensor(out_idx), copy=True)
+            if out_dt in (np.dtype(np.int8), np.dtype(np.uint8)):
+                unique_bins[out_name].update(int(v) for v in np.unique(raw_out).tolist())
+            deq_out = dequantize_output_tensor(raw_out, scale=out_scale, zero_point=out_zp)
+            per_out_batches[out_pos].append(deq_out)
+
+    stacked_outputs: list[tuple[str, NDArray[np.float32]]] = []
+    for out_pos, (_, out_name, _, _, _) in enumerate(state.output_details_list):
+        stacked = np.concatenate(per_out_batches[out_pos], axis=0).astype(np.float32)
+        stacked_outputs.append((out_name, np.ascontiguousarray(stacked, dtype=np.float32)))
+    return start_idx, stacked_outputs, unique_bins
+
+
+def evaluate_tflite_multi_output_in_pool(
+    tflite_path: Path,
+    samples_nhwc: NDArray[np.float32],
+    *,
+    output_specs: list[dict[str, Any]],
+    workers: int | None = None,
+    fixture_context: LitertFixtureContext | None = None,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> tuple[dict[str, NDArray[np.float32]], dict[str, int], float, int]:
+    """Evaluate a multi-output .tflite model on CPU returning matched tensors and bin counts."""
+    if not tflite_path.is_file():
+        raise FileNotFoundError(f"TFLite model file not found: {tflite_path}")
+    samples = np.ascontiguousarray(samples_nhwc, dtype=np.float32)
+    num_samples = int(samples.shape[0])
+    if samples.ndim != 4 or num_samples < 1:
+        raise ValueError(f"Expected non-empty 4D NHWC samples array, got shape {samples.shape}")
+
+    effective_workers = resolve_effective_workers(workers, num_samples)
+    chunks = partition_samples_into_chunks(samples, num_workers=effective_workers)
+
+    t0 = time.monotonic()
+    ctx = multiprocessing.get_context("spawn")
+    chunk_results: list[tuple[int, list[tuple[str, NDArray[np.float32]]], dict[str, set[int]]]] = []
+    completed = 0
+
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=effective_workers,
+        mp_context=ctx,
+        initializer=init_litert_worker,
+        initargs=(str(tflite_path), fixture_context),
+    ) as pool:
+        futures = [pool.submit(eval_litert_multi_output_chunk, chunk) for chunk in chunks]
+        for fut in concurrent.futures.as_completed(futures):
+            start_idx, out_list, chunk_bins = fut.result()
+            chunk_results.append((start_idx, out_list, chunk_bins))
+            chunk_len = int(out_list[0][1].shape[0])
+            completed += chunk_len
+            if progress_callback is not None:
+                progress_callback(completed, num_samples)
+
+    wall_sec = round(max(0.0, time.monotonic() - t0), 4)
+    if not chunk_results:
+        raise RuntimeError(f"No evaluation chunks completed for {tflite_path}.")
+
+    chunk_results.sort(key=lambda item: item[0])
+    num_outputs = len(chunk_results[0][1])
+    raw_names = [pair[0] for pair in chunk_results[0][1]]
+    combined_raw: list[tuple[str, NDArray[np.float32]]] = []
+    merged_bins: dict[str, set[int]] = {}
+
+    for out_pos in range(num_outputs):
+        raw_name = raw_names[out_pos]
+        parts = [res[1][out_pos][1] for res in chunk_results]
+        full_arr = np.concatenate(parts, axis=0).astype(np.float32)
+        combined_raw.append((raw_name, full_arr))
+
+    for _, _, chunk_bins in chunk_results:
+        for raw_name, bin_set in chunk_bins.items():
+            merged_bins.setdefault(raw_name, set()).update(bin_set)
+
+    matched = match_and_normalize_tflite_outputs(combined_raw, output_specs)
+    outputs_by_name = {spec_name: pair[1].astype(np.float32) for spec_name, pair in matched.items()}
+    unique_counts_by_name: dict[str, int] = {}
+    for spec_name, (matched_raw_name, _) in matched.items():
+        if matched_raw_name in merged_bins:
+            unique_counts_by_name[spec_name] = len(merged_bins[matched_raw_name])
+    return outputs_by_name, unique_counts_by_name, wall_sec, effective_workers

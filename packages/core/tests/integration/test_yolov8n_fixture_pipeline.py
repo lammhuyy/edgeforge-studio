@@ -228,6 +228,14 @@ def test_split_head_detection_pipeline_end_to_end_offline(tmp_path: Path) -> Non
         artifacts_root=artifacts_dir,
     )
     assert quant.ok, quant.error
+    assert quant.data is not None and quant.data.manifest is not None
+    assert quant.data.manifest.schema_version == "1.5.0"
+    int8_q_manifest = json.loads(
+        (
+            artifacts_dir / "tiny_det_e2e" / run_id / "quantize_int8_full" / "manifest.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert int8_q_manifest["schema_version"] == "1.5.0"
 
     ev = run_evaluate_stage(
         "tiny_det_e2e",
@@ -274,14 +282,18 @@ def test_split_head_detection_pipeline_end_to_end_offline(tmp_path: Path) -> Non
     prof = run_profile_stage(
         "tiny_det_e2e",
         run_id=run_id,
-        targets=["all"],
         workspace_root=ws_root,
         zoo_root=zoo_dir,
         artifacts_root=artifacts_dir,
     )
     assert prof.ok, prof.error
     assert prof.data is not None
-    assert len(prof.data.profile.target_verdicts) == 4
+    assert {tv.target_name for tv in prof.data.profile.target_verdicts} == {
+        "cortex_m4_64k",
+        "cortex_m33_256k",
+        "cortex_m7_512k",
+        "at32f435zmt7",
+    }
 
 
 def test_collapsed_detection_fixture_flags_collapse_and_recommends_fp16(tmp_path: Path) -> None:

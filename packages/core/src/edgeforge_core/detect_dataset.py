@@ -103,7 +103,7 @@ def _find_coco_annotations(
             stage="evaluate",
             message=(f"COCO annotations JSON not found under {base_dir} or {split_dir}."),
             remediation=(
-                "Run data/scripts/fetch_coco2017_subsets.py to generate "
+                "Follow data/README.md and run data/scripts/fetch_coco2017_subsets.py to generate "
                 "annotations/instances_val2017_subset500.json under the dataset root."
             ),
         )
@@ -165,12 +165,13 @@ def select_detection_evaluation_dataset(
     cal_split = manifest.datasets.calibration
     eval_split = manifest.datasets.evaluation
 
-    _, cal_records, cal_indexed = _enumerate_dataset_split(cal_split, role="calibration")
-    split_dir, eval_records, eval_indexed = _enumerate_dataset_split(eval_split, role="evaluation")
+    _, cal_records, _cal_indexed = _enumerate_dataset_split(cal_split, role="calibration")
+    split_dir, eval_records, _eval_indexed = _enumerate_dataset_split(eval_split, role="evaluation")
     _verify_disjoint_sets(
         cal_records,
         eval_records,
-        check_sample_ids=bool(cal_indexed and eval_indexed),
+        check_sample_ids=True,
+        check_image_ids=True,
     )
 
     image_records: list[CalibrationSampleRecord] = [

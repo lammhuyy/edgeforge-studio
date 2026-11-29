@@ -309,3 +309,37 @@ def test_yolov8n_manifest_declares_agpl_and_uncommitted_weights() -> None:
     assert payload["source"]["license"] == "AGPL-3.0"
     assert payload["source"]["weights"]["committed_to_repo"] is False
     assert payload["source"]["weights"]["location"] == "cache/weights/yolov8n.pt"
+
+
+def test_root_readme_and_limitations_document_yolov8_agpl_licensing() -> None:
+    """Root README.md and LIMITATIONS.md prominently document YOLOv8 AGPL-3.0 licensing."""
+    readme_path = REPO_ROOT / "README.md"
+    limitations_path = REPO_ROOT / "LIMITATIONS.md"
+    assert readme_path.is_file(), f"Missing root README.md at {readme_path}"
+    assert limitations_path.is_file(), f"Missing root LIMITATIONS.md at {limitations_path}"
+
+    readme_text = readme_path.read_text(encoding="utf-8").lower()
+    for term in ("ultralytics", "yolov8", "agpl-3.0", "limitations.md"):
+        assert term in readme_text, f"Root README.md missing required term {term!r}"
+
+    limitations_text = limitations_path.read_text(encoding="utf-8").lower()
+    for term in ("ultralytics", "yolov8", "agpl-3.0", "copyleft", "never committed"):
+        assert term in limitations_text, f"Root LIMITATIONS.md missing required term {term!r}"
+
+    git_exe = shutil.which("git")
+    if git_exe is not None and (REPO_ROOT / ".git").exists():
+        tracked_res = subprocess.run(  # noqa: S603 - explicit git executable + fixed args
+            [git_exe, "ls-files"],
+            cwd=REPO_ROOT,
+            shell=False,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert tracked_res.returncode == 0, tracked_res.stderr
+        tracked_weights = [
+            rel
+            for rel in tracked_res.stdout.splitlines()
+            if rel and Path(rel).suffix.lower() in {".pt", ".onnx", ".tflite"}
+        ]
+        assert not tracked_weights, f"Tracked weight/model binaries found in git: {tracked_weights}"

@@ -247,3 +247,14 @@ Task: "T035 [P] [US4] Document COCO 2017 subsets in ../../data/README.md"
 - `[Story]` labels trace every story task back to `spec.md` (`US1`–`US5`).
 - Every constrained entity field from `data-model.md` is cited explicitly in its implementing task (`T008`, `T009`, `T023`, `T030`, `T031`, `T036`, `T040`).
 - Remember Root Constitution Principle I: commit `../../contracts/` (`T001`–`T004`) in its own dedicated root commit **before** committing `packages/core` implementation changes.
+
+---
+
+## Phase 9: Convergence
+
+- [X] T049 CRITICAL: Add prominent Ultralytics YOLOv8 AGPL-3.0 license notice to ../../README.md, create ../../LIMITATIONS.md documenting YOLOv8 AGPL-3.0 licensing implications, and assert both in tests/unit/test_data_hygiene.py per Constitution VI (missing)
+- [X] T050 Update src/edgeforge_core/stages/profile.py in pipeline run-store mode to default to manifest.export.mcu_targets when --target is omitted (aligning test fixture target defaults in tests/conftest.py if needed) and add CLI/integration test coverage without --target per US5/AC1, FR-012, SC-006 (partial)
+- [X] T051 Enforce filename/image-ID disjointness between calibration and evaluation splits even when samples.json is absent in src/edgeforge_core/calibration.py and src/edgeforge_core/detect_dataset.py, with unit tests for shared image IDs having distinct content hashes per FR-006 (partial)
+- [X] T052 Route all detection models (including legacy single-output yolo_raw heads) through per-output collapse detection instead of compute_output_correlation in src/edgeforge_core/stages/quantize.py and add negative test coverage per FR-008, SC-004 (partial)
+- [X] T053 Update missing local weights and missing COCO dataset/annotation error remediation messages in src/edgeforge_core/stages/convert.py, src/edgeforge_core/stages/evaluate.py, src/edgeforge_core/calibration.py, and src/edgeforge_core/detect_dataset.py to point explicitly to data/README.md and data/scripts/fetch_coco2017_subsets.py (and scripts/setup_venvs.sh for weights) per spec.md Edge Cases (partial)
+- [X] T054 Set schema_version="1.5.0" on RunStageManifest in src/edgeforge_core/stages/quantize.py whenever v1.5.0 output_tensors or collapse_detected fields are emitted per FR-014, run-record v1.5.0 (partial)

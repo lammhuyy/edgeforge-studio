@@ -134,6 +134,9 @@ def test_pipeline_run_profile_cache_hit_force_and_rerun_comparison(
     )
     assert env1["data"]["manifest"]["parameters"]["cache_hit"] is False
     assert env1["data"]["manifest"]["rerun_comparison"] is None
+    assert [tv["target_name"] for tv in env1["data"]["profile"]["target_verdicts"]] == [
+        "cortex_m7_512k"
+    ]
 
     # Second run without --force hits stage_input_hash cache
     c2, out2, err2 = invoke_cli(base_args)

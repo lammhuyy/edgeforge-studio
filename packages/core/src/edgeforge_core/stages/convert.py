@@ -64,7 +64,9 @@ def _resolve_weights_path(
                     stage="zoo",
                     message=f"Local model weights not found at {weights_spec.location!r}.",
                     remediation=(
-                        "Ensure the configured weights file exists locally before running convert."
+                        "Provision local uncommitted weights matching manifest "
+                        "source.weights.location (see data/README.md and "
+                        "scripts/setup_venvs.sh --yolov8n-only; never commit weights)."
                     ),
                 )
             )

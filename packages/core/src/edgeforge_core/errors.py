@@ -45,6 +45,7 @@ ErrorStage = Literal[
 ]
 
 _OP_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"onnx_op_name\s*:\s*([A-Za-z0-9_./:-]+)"),
     re.compile(r"op_type\s*=\s*([A-Za-z0-9_.:-]+)"),
     re.compile(r"Unsupported\s+(?:ONNX\s+)?(?:operator|op)\s*[:=]?\s*['\"]?([A-Za-z0-9_.:-]+)"),
     re.compile(r"Exporting\s+the\s+operator\s+([A-Za-z0-9_.:-]+)\s+to\s+ONNX"),

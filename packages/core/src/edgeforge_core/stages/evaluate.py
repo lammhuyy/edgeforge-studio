@@ -152,7 +152,10 @@ def _resolve_weights_path(manifest: ZooModelManifest, workspace_root: Path) -> P
             build_stage_failure_error(
                 stage="evaluate",
                 message=f"Source weights file not found at {candidate}.",
-                remediation="Ensure model weights exist at manifest source.weights.location.",
+                remediation=(
+                    "Provision local uncommitted weights at manifest source.weights.location "
+                    "(see data/README.md and scripts/setup_venvs.sh --yolov8n-only)."
+                ),
             )
         )
     expected_sha = manifest.source.weights.sha256

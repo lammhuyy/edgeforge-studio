@@ -81,6 +81,7 @@ def evaluate_output_tensor_collapse(
     variant_quantized_output: NDArray[Any] | None = None,
     unique_quantized_values_override: int | None = None,
     min_unique_bins: int = 2,
+    extra_collapse_reasons: list[str] | None = None,
 ) -> OutputTensorQuantizationReport:
     """Evaluate a single output tensor for quantization validity, bin collapse, and FP32 drift."""
     max_abs, mean_abs, rmse, pearson_r, all_finite = _compute_per_output_stats(
@@ -127,6 +128,8 @@ def evaluate_output_tensor_collapse(
                 f"class_scores tensor {tensor_name!r} has oversized quantization scale "
                 f"{scale!r} >= {CLASS_SCORE_MAX_SAFE_SCALE} (rounds [0, 1] scores to zero)"
             )
+    if extra_collapse_reasons:
+        reasons.extend(reason for reason in extra_collapse_reasons if reason)
 
     collapsed = len(reasons) > 0
     collapse_reason = "; ".join(reasons) if collapsed else None
@@ -242,32 +245,52 @@ def inspect_multi_output_quantization(
     variant_quantized_outputs: dict[str, NDArray[Any]] | None = None,
     unique_quantized_counts: dict[str, int] | None = None,
     min_unique_bins: int = 2,
+    require_split_detection_head: bool = False,
 ) -> tuple[list[OutputTensorQuantizationReport], bool]:
     """Inspect all output tensors in a .tflite file without TensorFlow and detect collapse."""
     insp = inspect_tflite_flatbuffer(tflite_path)
-    matched = _match_flatbuffer_outputs(insp.outputs, output_specs)
+    if output_specs:
+        matched = _match_flatbuffer_outputs(insp.outputs, output_specs)
+        iter_items: list[
+            tuple[
+                str,
+                Literal["boxes_norm", "class_scores", "logits", "probabilities"] | None,
+                list[int],
+                FlatBufferTensorInfo,
+            ]
+        ] = [(spec.name, spec.role, list(spec.shape), matched[spec.name]) for spec in output_specs]
+    else:
+        iter_items = [(fb.name, None, list(fb.shape), fb) for fb in insp.outputs]
+
     reports: list[OutputTensorQuantizationReport] = []
-    for spec in output_specs:
-        fb_tensor = matched[spec.name]
+    for tensor_name, role, shape, fb_tensor in iter_items:
         dtype = _normalize_output_dtype(fb_tensor.dtype)
         scale, zp, q_valid = _extract_tensor_qparams(fb_tensor)
+        extra_reasons: list[str] | None = None
+        if require_split_detection_head and len(insp.outputs) == 1:
+            extra_reasons = [
+                f"single-output detection tensor {tensor_name!r} combines mixed-scale "
+                "box coordinates and class scores in one tensor; use a split detection "
+                "head to prevent INT8 class-score collapse"
+            ]
         report = evaluate_output_tensor_collapse(
-            tensor_name=spec.name,
-            role=spec.role,
-            shape=list(spec.shape),
+            tensor_name=tensor_name,
+            role=role,
+            shape=shape,
             dtype=dtype,
             scale=scale,
             zero_point=zp,
             quant_params_valid=q_valid,
-            fp32_output=fp32_outputs.get(spec.name) if fp32_outputs else None,
-            variant_output=variant_outputs.get(spec.name) if variant_outputs else None,
+            fp32_output=fp32_outputs.get(tensor_name) if fp32_outputs else None,
+            variant_output=variant_outputs.get(tensor_name) if variant_outputs else None,
             variant_quantized_output=(
-                variant_quantized_outputs.get(spec.name) if variant_quantized_outputs else None
+                variant_quantized_outputs.get(tensor_name) if variant_quantized_outputs else None
             ),
             unique_quantized_values_override=(
-                unique_quantized_counts.get(spec.name) if unique_quantized_counts else None
+                unique_quantized_counts.get(tensor_name) if unique_quantized_counts else None
             ),
             min_unique_bins=min_unique_bins,
+            extra_collapse_reasons=extra_reasons,
         )
         reports.append(report)
     any_collapsed = any(r.collapsed for r in reports)

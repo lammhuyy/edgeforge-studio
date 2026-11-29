@@ -920,6 +920,22 @@ def run_profile_stage(
                 )
             )
         manifest_obj, _ = load_zoo_model_by_id(model_id_str, zoo_dir=zoo_root)
+        if targets is None and manifest_obj.export.mcu_targets:
+            resolved_target_pairs = resolve_mcu_targets(
+                list(manifest_obj.export.mcu_targets),
+                targets_dir=targets_root,
+                error_stage="profile",
+            )
+            target_profiles = [prof for prof, _ in resolved_target_pairs]
+            target_digests = [
+                ArtifactDigest(
+                    name=f"mcu_target_{prof.name}",
+                    path_rel=store.relative_path(path),
+                    sha256=compute_sha256(path),
+                    size_bytes=path.stat().st_size,
+                )
+                for prof, path in resolved_target_pairs
+            ]
         if run_id is not None and (art_root / manifest_obj.id / run_id).is_dir():
             run_stage_dir = store.stage_dir(manifest_obj.id, run_id, "profile")
 

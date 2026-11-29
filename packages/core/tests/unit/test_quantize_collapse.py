@@ -524,3 +524,184 @@ def test_quantize_stage_multi_output_replaces_global_cosine_and_catches_collapse
     assert by_name_flag["scores"].collapsed is True
     assert by_name_flag["scores"].collapse_reason is not None
     assert "scores" in by_name_flag["scores"].collapse_reason
+
+
+def test_single_output_yolo_raw_detection_head_flags_collapse_without_global_cosine(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy single-output yolo_raw detection heads run collapse checks, never global cosine."""
+    single_tflite = tmp_path / "yolo_raw_int8.tflite"
+    single_tflite.write_bytes(
+        build_minimal_tflite_flatbuffer(
+            tensors=[
+                FlatBufferTensorSpec(
+                    name="input",
+                    shape=[1, 16, 16, 3],
+                    dtype="INT8",
+                    scales=[1.0 / 255.0],
+                    zero_points=[-128],
+                ),
+                FlatBufferTensorSpec(
+                    name="yolo_raw_out",
+                    shape=[1, 84, 16],
+                    dtype="INT8",
+                    scales=[0.25],
+                    zero_points=[-128],
+                ),
+            ],
+            operators=[FlatBufferOperatorSpec(opcode_name="CONV_2D", inputs=[0], outputs=[1])],
+            subgraph_inputs=[0],
+            subgraph_outputs=[1],
+        )
+    )
+    direct_reports, direct_collapsed = inspect_multi_output_quantization(
+        single_tflite,
+        output_specs=[],
+        unique_quantized_counts={"yolo_raw_out": 8},
+        require_split_detection_head=True,
+    )
+    assert direct_collapsed is True
+    assert len(direct_reports) == 1
+    assert direct_reports[0].tensor_name == "yolo_raw_out"
+    assert direct_reports[0].collapsed is True
+    assert direct_reports[0].collapse_reason is not None
+    assert "yolo_raw_out" in direct_reports[0].collapse_reason
+
+    def _forbid_global_cosine(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("Global cosine/correlation MUST NEVER be computed for yolo_raw")
+
+    monkeypatch.setattr(
+        "edgeforge_core.stages.quantize.compute_output_correlation", _forbid_global_cosine
+    )
+    from edgeforge_core.calibration import CalibrationProvenance
+    from edgeforge_core.zoo.entrypoints import build_deterministic_tiny_cnn_weights
+
+    def _fake_cal(
+        manifest_arg: Any, *, dest_npy_path: Path, calibration_count: int | None = None
+    ) -> tuple[Path, CalibrationProvenance]:
+        _ = calibration_count
+        arr = np.random.default_rng(42).random((4, 16, 16, 3), dtype=np.float32)
+        np.save(dest_npy_path, arr, allow_pickle=False)
+        return dest_npy_path, CalibrationProvenance(
+            calibration_path=str(manifest_arg.datasets.calibration.path),
+            evaluation_path=str(manifest_arg.datasets.evaluation.path),
+            requested_count=100,
+            available_calibration_count=100,
+            evaluation_checked_count=4,
+            seed=42,
+            calibration_set_sha256="b" * 64,
+        )
+
+    monkeypatch.setattr("edgeforge_core.stages.quantize.prepare_calibration_dataset", _fake_cal)
+
+    for leak_policy in ("fail", "flag"):
+        ws_root = tmp_path / f"raw_{leak_policy}_ws"
+        zoo_dir = ws_root / "zoo" / "models"
+        artifacts_dir = ws_root / "artifacts"
+        zoo_dir.mkdir(parents=True, exist_ok=True)
+        artifacts_dir.mkdir(parents=True, exist_ok=True)
+        cal_dir = ws_root / "ds" / "train"
+        eval_dir = ws_root / "ds" / "val"
+        for split_d, prefix in ((cal_dir, "cal"), (eval_dir, "val")):
+            split_d.mkdir(parents=True, exist_ok=True)
+            for idx in range(4):
+                np.save(split_d / f"{prefix}_{idx}.npy", np.zeros((16, 16, 3), dtype=np.uint8))
+
+        weights_path = ws_root / "weights" / "raw_det.json"
+        weights_path.parent.mkdir(parents=True, exist_ok=True)
+        weights_path.write_text(
+            json.dumps(build_deterministic_tiny_cnn_weights(seed=11)),
+            encoding="utf-8",
+        )
+        model_id = f"yolo_raw_{leak_policy}_test"
+        manifest_dict: dict[str, Any] = {
+            "schema_version": "1.4.0",
+            "id": model_id,
+            "display_name": "YOLO Raw Detection Test",
+            "task": "detection",
+            "source": {
+                "framework": "pytorch",
+                "entrypoint": "edgeforge_core.zoo.entrypoints:tiny_cnn_nhwc_test",
+                "license": "MIT",
+                "weights": {
+                    "location": str(weights_path),
+                    "location_type": "local_path",
+                    "sha256": None,
+                    "committed_to_repo": False,
+                },
+            },
+            "input": {"shape": [1, 16, 16, 3], "dtype": "float32", "layout_source": "NCHW"},
+            "preprocess": {
+                "resize_mode": "letterbox",
+                "keep_aspect": True,
+                "color_order": "RGB",
+                "mean": [0.0, 0.0, 0.0],
+                "std": [1.0, 1.0, 1.0],
+                "scale": 1.0 / 255.0,
+            },
+            "output": {
+                "kind": "yolo_raw",
+                "num_classes": 4,
+                "labels": [f"cls_{i}" for i in range(4)],
+            },
+            "datasets": {
+                "calibration": {"path": str(cal_dir), "split": "train", "count": 4, "seed": 42},
+                "evaluation": {"path": str(eval_dir), "split": "val", "count": 4, "seed": 42},
+            },
+            "metrics": ["mAP@50"],
+            "quantization": {
+                "default_modes": ["fp32", "fp16", "int8_full"],
+                "io_type": "int8",
+                "leak_policy": leak_policy,
+                "min_unique_bins": 2,
+            },
+            "export": {"opset": 12, "mcu_targets": ["cortex_m7_512k"], "parity_atol": 1e-3},
+        }
+        (zoo_dir / f"{model_id}.yaml").write_text(
+            yaml.safe_dump(manifest_dict, sort_keys=False), encoding="utf-8"
+        )
+        conv_env = run_convert_stage(
+            model_id,
+            run_id=f"run_{leak_policy}",
+            workspace_root=ws_root,
+            zoo_root=zoo_dir,
+            artifacts_root=artifacts_dir,
+        )
+        assert conv_env.ok is True, conv_env.error
+        q_env = run_quantize_stage(
+            model_id,
+            run_id=f"run_{leak_policy}",
+            modes=["fp16", "int8_full"],
+            workspace_root=ws_root,
+            zoo_root=zoo_dir,
+            artifacts_root=artifacts_dir,
+        )
+        if leak_policy == "fail":
+            assert q_env.ok is False
+            assert q_env.error is not None
+            assert "single-output detection tensor" in q_env.error.message
+        else:
+            assert q_env.ok is True, q_env.error
+            assert q_env.data is not None
+            assert all(v.correlation_sanity is None for v in q_env.data.variants)
+            assert q_env.data.manifest is not None
+            assert q_env.data.manifest.schema_version == "1.5.0"
+            assert q_env.data.manifest.collapse_detected is True
+            raw_stage_manifest = RunStageManifest.model_validate_json(
+                (
+                    artifacts_dir
+                    / model_id
+                    / f"run_{leak_policy}"
+                    / "quantize_int8_full"
+                    / "manifest.json"
+                ).read_text(encoding="utf-8")
+            )
+            assert raw_stage_manifest.schema_version == "1.5.0"
+            assert raw_stage_manifest.collapse_detected is True
+            assert raw_stage_manifest.output_tensors is not None
+            offending = raw_stage_manifest.output_tensors[0]
+            assert offending.tensor_name != ""
+            assert offending.collapsed is True
+            assert offending.collapse_reason is not None
+            assert offending.tensor_name in offending.collapse_reason

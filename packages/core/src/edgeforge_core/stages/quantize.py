@@ -540,7 +540,8 @@ def run_quantize_stage(
             else None
         )
         is_multi_output = bool(
-            (output_specs_payload and len(output_specs_payload) > 1)
+            manifest.task == "detection"
+            or (output_specs_payload and len(output_specs_payload) > 1)
             or manifest.output.kind == "yolo_split_norm"
         )
         fp32_sanity_outputs_npz_path = (
@@ -773,6 +774,9 @@ def run_quantize_stage(
                             variant_outputs=var_out_dict or None,
                             variant_quantized_outputs=var_quant_dict or None,
                             min_unique_bins=manifest.quantization.min_unique_bins,
+                            require_split_detection_head=(
+                                manifest.task == "detection" and mode != "fp16"
+                            ),
                         )
                         if collapse_detected and manifest.quantization.leak_policy == "fail":
                             collapsed_names = [r.tensor_name for r in output_reports if r.collapsed]
@@ -911,7 +915,13 @@ def run_quantize_stage(
                     stage_outputs, prior_found[1] if prior_found else None
                 )
 
+                stage_schema_version = (
+                    "1.5.0"
+                    if (output_reports is not None or collapse_detected is not None)
+                    else "1.2.0"
+                )
                 stage_manifest = RunStageManifest(
+                    schema_version=stage_schema_version,
                     model_id=manifest.id,
                     run_id=active_run_id,
                     stage=stage_name,
@@ -1009,7 +1019,14 @@ def run_quantize_stage(
 
         agg_prior = _find_latest_stage_manifest(art_root, manifest.id, "quantize")
         agg_rerun_cmp = compute_rerun_comparison(agg_outputs, agg_prior[1] if agg_prior else None)
+        agg_collapse_detected = (
+            any(bool(m.get("collapse_detected")) for m in sub_stages_meta.values())
+            if is_multi_output
+            else None
+        )
+        agg_schema_version = "1.5.0" if agg_collapse_detected is not None else "1.2.0"
         agg_manifest = RunStageManifest(
+            schema_version=agg_schema_version,
             model_id=manifest.id,
             run_id=active_run_id,
             stage="quantize",
@@ -1034,11 +1051,7 @@ def run_quantize_stage(
             duration_sec=total_duration,
             rerun_comparison=agg_rerun_cmp,
             variants=variant_records,
-            collapse_detected=(
-                any(bool(m.get("collapse_detected")) for m in sub_stages_meta.values())
-                if is_multi_output
-                else None
-            ),
+            collapse_detected=agg_collapse_detected,
         )
         atomic_write_json(agg_dir / "manifest.json", agg_manifest.model_dump(mode="json"))
         (agg_dir / "error.json").unlink(missing_ok=True)

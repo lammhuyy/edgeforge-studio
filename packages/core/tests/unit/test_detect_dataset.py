@@ -321,3 +321,147 @@ def test_prepare_detection_dataset_writes_preprocessed_npy_and_provenance(tmp_pa
     arr = np.load(npy_files[0], allow_pickle=False)
     assert arr.shape == (32, 32, 3)
     assert arr.dtype == np.float32
+
+
+def test_select_detection_dataset_rejects_shared_image_id_with_distinct_bytes(
+    tmp_path: Path,
+) -> None:
+    """Shared COCO filename/image ID with distinct bytes fails fast even without samples.json."""
+    from edgeforge_core.calibration import prepare_calibration_dataset
+
+    dataset_root = tmp_path / "coco2017_id_overlap"
+    train_dir = dataset_root / "train"
+    val_dir = dataset_root / "val"
+
+    # Identical image ID/filename ("000000000139") with deliberately distinct pixel bytes
+    _write_rgb_png(train_dir / "000000000139.png", width=32, height=32, fill_value=10)
+    _write_rgb_png(val_dir / "000000000139.png", width=32, height=32, fill_value=200)
+    for idx in range(99):
+        _write_rgb_png(train_dir / f"t_{idx:04d}.png", width=32, height=32, fill_value=20 + idx)
+    for idx in range(3):
+        _write_rgb_png(val_dir / f"v_{idx:04d}.png", width=32, height=32, fill_value=140 + idx)
+
+    coco_images = [
+        {"id": 139, "file_name": "000000000139.png", "width": 32, "height": 32},
+        *[
+            {"id": idx + 200, "file_name": f"v_{idx:04d}.png", "width": 32, "height": 32}
+            for idx in range(3)
+        ],
+    ]
+    _write_coco_annotations(
+        dataset_root / "annotations" / "instances_val2017_subset500.json",
+        coco_images,
+        [],
+    )
+
+    manifest = _write_det_manifest(
+        tmp_path=tmp_path,
+        cal_dir=dataset_root,
+        eval_dir=dataset_root,
+        cal_count=100,
+        eval_count=4,
+    )
+
+    with pytest.raises(EdgeForgeConvertError, match="disjoint|overlap"):
+        select_detection_evaluation_dataset(manifest)
+
+    cal_npy = tmp_path / "cal_out.npy"
+    with pytest.raises(EdgeForgeConvertError, match="disjoint|overlap"):
+        prepare_calibration_dataset(manifest, dest_npy_path=cal_npy)
+    assert not cal_npy.exists()
+
+
+def test_missing_coco_or_weights_remediation_points_to_docs_and_scripts(
+    tmp_path: Path,
+) -> None:
+    """Missing COCO splits/annotations and local weights surface actionable setup guidance."""
+    from edgeforge_core.calibration import prepare_calibration_dataset
+    from edgeforge_core.stages.convert import run_convert_stage
+    from edgeforge_core.stages.evaluate import _resolve_weights_path
+
+    # 1. Missing dataset directory
+    missing_ds = tmp_path / "missing_coco"
+    manifest_missing_ds = _write_det_manifest(
+        tmp_path=tmp_path / "m1",
+        cal_dir=missing_ds,
+        eval_dir=missing_ds,
+        cal_count=100,
+        eval_count=4,
+    )
+    with pytest.raises(EdgeForgeConvertError) as ds_exc:
+        prepare_calibration_dataset(manifest_missing_ds, dest_npy_path=tmp_path / "out.npy")
+    assert "data/README.md" in ds_exc.value.structured_error.remediation
+    assert "fetch_coco2017_subsets.py" in ds_exc.value.structured_error.remediation
+
+    # 2. Missing COCO annotations JSON
+    coco_no_ann = tmp_path / "coco_no_ann"
+    for idx in range(4):
+        _write_rgb_png(coco_no_ann / "train" / f"t_{idx}.png", width=32, height=32, fill_value=idx)
+        _write_rgb_png(
+            coco_no_ann / "val" / f"v_{idx}.png", width=32, height=32, fill_value=50 + idx
+        )
+    manifest_no_ann = _write_det_manifest(
+        tmp_path=tmp_path / "m2",
+        cal_dir=coco_no_ann,
+        eval_dir=coco_no_ann,
+        cal_count=4,
+        eval_count=4,
+    )
+    with pytest.raises(EdgeForgeConvertError) as ann_exc:
+        select_detection_evaluation_dataset(manifest_no_ann)
+    assert "data/README.md" in ann_exc.value.structured_error.remediation
+    assert "fetch_coco2017_subsets.py" in ann_exc.value.structured_error.remediation
+
+    # 3. Missing local weights in convert and evaluate
+    ws_root = tmp_path / "m3_ws"
+    zoo_dir = ws_root / "zoo"
+    artifacts_dir = ws_root / "artifacts"
+    zoo_dir.mkdir(parents=True, exist_ok=True)
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    weights_loc = ws_root / "cache" / "weights" / "missing.pt"
+    missing_w_manifest = _write_det_manifest(
+        tmp_path=zoo_dir.parent,
+        cal_dir=coco_no_ann,
+        eval_dir=coco_no_ann,
+        cal_count=4,
+        eval_count=4,
+    )
+    (zoo_dir / "missing_w_det.yaml").write_text(
+        yaml.safe_dump(
+            {
+                **missing_w_manifest.model_dump(mode="json"),
+                "id": "missing_w_det",
+                "source": {
+                    "framework": "pytorch",
+                    "entrypoint": "edgeforge_core.zoo.entrypoints:tiny_det_split_test",
+                    "license": "AGPL-3.0",
+                    "weights": {
+                        "location": str(weights_loc),
+                        "location_type": "local_path",
+                        "sha256": None,
+                        "committed_to_repo": False,
+                    },
+                },
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    loaded_missing_w = load_zoo_manifest(zoo_dir / "missing_w_det.yaml")
+
+    conv_env = run_convert_stage(
+        "missing_w_det",
+        run_id="run_missing_w",
+        workspace_root=ws_root,
+        zoo_root=zoo_dir,
+        artifacts_root=artifacts_dir,
+    )
+    assert conv_env.ok is False
+    assert conv_env.error is not None
+    assert "data/README.md" in conv_env.error.remediation
+    assert "setup_venvs.sh" in conv_env.error.remediation
+
+    with pytest.raises(EdgeForgeConvertError) as eval_w_exc:
+        _resolve_weights_path(loaded_missing_w, ws_root)
+    assert "data/README.md" in eval_w_exc.value.structured_error.remediation
+    assert "setup_venvs.sh" in eval_w_exc.value.structured_error.remediation

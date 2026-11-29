@@ -126,7 +126,7 @@ def _run_tflite_cpu_multi_output_inference(
     tf_mod: Any,
     model_path: Path,
     samples_nhwc: NDArray[np.float32],
-    output_specs: list[dict[str, Any]],
+    output_specs: list[dict[str, Any]] | None,
 ) -> tuple[dict[str, NDArray[np.float32]], dict[str, NDArray[Any]]]:
     """Run CPU TFLite interpreter returning matched dequantized & raw quantized outputs."""
     interpreter = tf_mod.lite.Interpreter(model_path=str(model_path))
@@ -175,11 +175,16 @@ def _run_tflite_cpu_multi_output_inference(
         (str(detail["name"]), np.concatenate(deq_batches[out_i], axis=0))
         for out_i, detail in enumerate(all_out_details)
     ]
-    raw_matched = match_and_normalize_tflite_outputs(raw_list, output_specs)
-    deq_matched = match_and_normalize_tflite_outputs(deq_list, output_specs)
+    if output_specs:
+        raw_matched = match_and_normalize_tflite_outputs(raw_list, output_specs)
+        deq_matched = match_and_normalize_tflite_outputs(deq_list, output_specs)
+        return (
+            {k: v[1].astype(np.float32) for k, v in deq_matched.items()},
+            {k: v[1] for k, v in raw_matched.items()},
+        )
     return (
-        {k: v[1].astype(np.float32) for k, v in deq_matched.items()},
-        {k: v[1] for k, v in raw_matched.items()},
+        {name: arr.astype(np.float32) for name, arr in deq_list},
+        {name: arr for name, arr in raw_list},
     )
 
 
@@ -561,7 +566,34 @@ def _run_fixture_quantize(req: QuantizeWorkerRequest, raw_onnx: bytes, log_path:
     )
     atomic_write_bytes(Path(req.output_artifact_path), tflite_bytes)
 
-    if req.mode != "fp16" and req.fp32_outputs_npy_path and req.variant_outputs_npy_path:
+    if req.fp32_outputs_npz_path and req.variant_outputs_npz_path:
+        sample_shape_nhwc, flat_nhwc = load_npy_float32(Path(req.sanity_samples_npy_path))
+        n, h, w, c = sample_shape_nhwc
+        out_shape, fp32_logits = eval_tiny_cnn_nhwc((n, h, w, c), flat_nhwc, weights)
+        fp32_arr = np.asarray(fp32_logits, dtype=np.float32).reshape(out_shape)
+        out_name = "output"
+        fp32_npz_path = Path(req.fp32_outputs_npz_path)
+        if not fp32_npz_path.is_file():
+            save_npz_atomic(fp32_npz_path, {out_name: fp32_arr})
+        if req.mode == "fp16":
+            deq_arr = fp32_arr.astype(np.float16).astype(np.float32)
+            save_npz_atomic(Path(req.variant_outputs_npz_path), {out_name: deq_arr})
+            if req.variant_quantized_outputs_npz_path:
+                save_npz_atomic(Path(req.variant_quantized_outputs_npz_path), {out_name: deq_arr})
+        else:
+            zp = -128 if req.io_type == "int8" else 0
+            scale = max(float(np.max(np.abs(fp32_arr))) / 127.0, 1e-6) if fp32_arr.size else 1.0
+            raw_q_arr, deq_arr = _quantize_probe_array(
+                fp32_arr,
+                io_type=req.io_type,
+                scale=scale,
+                zero_point=zp,
+                collapsed=(entrypoint_name == "collapsed_det_test"),
+            )
+            save_npz_atomic(Path(req.variant_outputs_npz_path), {out_name: deq_arr})
+            if req.variant_quantized_outputs_npz_path:
+                save_npz_atomic(Path(req.variant_quantized_outputs_npz_path), {out_name: raw_q_arr})
+    elif req.mode != "fp16" and req.fp32_outputs_npy_path and req.variant_outputs_npy_path:
         sample_shape_nhwc, flat_nhwc = load_npy_float32(Path(req.sanity_samples_npy_path))
         n, h, w, c = sample_shape_nhwc
         out_shape, fp32_logits = eval_tiny_cnn_nhwc((n, h, w, c), flat_nhwc, weights)
@@ -772,12 +804,7 @@ def _run_tf_quantize(
         tflite_bytes = bytes(converter.convert())
         atomic_write_bytes(out_tflite_path, tflite_bytes)
 
-    if (
-        req.output_specs
-        and len(req.output_specs) > 1
-        and req.fp32_outputs_npz_path
-        and req.variant_outputs_npz_path
-    ):
+    if req.fp32_outputs_npz_path and req.variant_outputs_npz_path:
         _emit(
             req.stage,
             "progress",

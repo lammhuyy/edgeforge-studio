@@ -20,6 +20,9 @@
             "profile_path_rel": { "type": "string", "minLength": 1 },
             "profile": {
               "$ref": "https://edgeforge.local/contracts/run-record/profile.schema.json"
+            },
+            "manifest": {
+              "$ref": "https://edgeforge.local/contracts/run-record/manifest.schema.json"
             }
           }
         }

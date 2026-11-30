@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.5.0",
+  "command": "export",
+  "ok": false,
+  "data": null,
+  "error": {
+    "schema_version": "1.2.0",
+    "stage": "export",
+    "op_name_if_known": null,
+    "message": "Profile report missing for mobilenetv2_035_96/run_20261127_001 variant 'int8_full'.",
+    "log_excerpt": "",
+    "remediation": "Run `edgeforge profile mobilenetv2_035_96 --run run_20261127_001 --variant int8_full` first."
+  }
+}

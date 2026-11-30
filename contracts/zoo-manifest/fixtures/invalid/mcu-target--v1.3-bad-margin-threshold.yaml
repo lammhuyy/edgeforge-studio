@@ -1,0 +1,9 @@
+schema_version: "1.3.0"
+name: cortex_m7_bad_margin
+core: M7
+total_flash_bytes: 2097152
+total_sram_bytes: 524288
+reserved_sram_pct: 20.0
+margin_threshold_pct: 0.0
+cmsis_nn_available: true
+dsp_available: true

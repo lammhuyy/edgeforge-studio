@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
 import sys
@@ -18,6 +19,16 @@ from numpy.typing import NDArray
 from pydantic import ValidationError
 
 from edgeforge_core import __version__ as CORE_VERSION
+from edgeforge_core.detect_dataset import (
+    CocoEvalSample,
+    preprocess_detection_evaluation_dataset,
+    select_detection_evaluation_dataset,
+)
+from edgeforge_core.detect_metrics import (
+    compute_coco_map50,
+    select_recommended_detection_variant,
+)
+from edgeforge_core.detect_postprocess import DecodedDetection, decode_split_outputs
 from edgeforge_core.errors import (
     EdgeForgeConvertError,
     EvaluateCliData,
@@ -35,12 +46,13 @@ from edgeforge_core.eval_metrics import (
     compute_classification_metrics,
     format_evaluation_summary,
 )
-from edgeforge_core.manifest import ZooModelManifest, load_zoo_model_by_id
+from edgeforge_core.manifest import OutputTensorSpec, ZooModelManifest, load_zoo_model_by_id
 from edgeforge_core.provenance import (
     PACKAGE_ROOT,
     SAFE_ID_PATTERN,
     ArtifactDigest,
     ConversionLossRecord,
+    DatasetProvenance,
     EvaluationReport,
     QuantizationLossRecord,
     RunStageManifest,
@@ -53,6 +65,7 @@ from edgeforge_core.provenance import (
     load_toolchain_lock,
     utc_now_iso,
 )
+from edgeforge_core.quantize_collapse import inspect_multi_output_quantization
 from edgeforge_core.stages.runner import TorchEvalWorkerRequest, run_torch_eval_worker
 from edgeforge_core.store import (
     ArtifactStore,
@@ -63,6 +76,7 @@ from edgeforge_core.store import (
 from edgeforge_core.workers.litert_eval_worker import (
     LitertFixtureContext,
     evaluate_tflite_in_pool,
+    evaluate_tflite_multi_output_in_pool,
     resolve_effective_workers,
 )
 from edgeforge_core.zoo.entrypoints import (
@@ -138,7 +152,10 @@ def _resolve_weights_path(manifest: ZooModelManifest, workspace_root: Path) -> P
             build_stage_failure_error(
                 stage="evaluate",
                 message=f"Source weights file not found at {candidate}.",
-                remediation="Ensure model weights exist at manifest source.weights.location.",
+                remediation=(
+                    "Provision local uncommitted weights at manifest source.weights.location "
+                    "(see data/README.md and scripts/setup_venvs.sh --yolov8n-only)."
+                ),
             )
         )
     expected_sha = manifest.source.weights.sha256
@@ -391,7 +408,10 @@ def _build_fixture_context_if_applicable(
     weights_path: Path,
 ) -> LitertFixtureContext | None:
     entrypoint_name = manifest.source.entrypoint.split(":")[-1]
-    if rv.is_fixture_artifact and entrypoint_name in TEST_FIXTURE_EVAL_ENTRYPOINTS:
+    is_synthetic_collapsed = entrypoint_name == "collapsed_det_test" and rv.variant == "int8_full"
+    if (
+        rv.is_fixture_artifact and entrypoint_name in TEST_FIXTURE_EVAL_ENTRYPOINTS
+    ) or is_synthetic_collapsed:
         return LitertFixtureContext(
             variant=rv.variant,
             weights_path=str(weights_path),
@@ -417,28 +437,42 @@ def _compute_evaluate_stage_input_hash(
     *,
     manifest: ZooModelManifest,
     stage_inputs: list[ArtifactDigest],
-    eval_plan: EvaluationDatasetPlan,
+    dataset_provenance: DatasetProvenance,
+    dataset_sha256: str,
     resolved_variants: list[_ResolvedVariantArtifact],
     lock: ToolchainLock,
 ) -> str:
     """Compute canonical SHA-256 input hash excluding worker count and run_id."""
+    output_meta: dict[str, Any] = {
+        "kind": manifest.output.kind,
+        "num_classes": manifest.output.num_classes,
+        "labels": manifest.output.labels,
+    }
+    if manifest.output.tensors is not None:
+        output_meta["tensors"] = [s.model_dump(mode="json") for s in manifest.output.tensors]
+    if manifest.output.postprocess is not None:
+        output_meta["postprocess"] = manifest.output.postprocess.model_dump(mode="json")
+
     manifest_subset: dict[str, Any] = {
         "task": manifest.task,
         "entrypoint": manifest.source.entrypoint,
         "source_framework": manifest.source.framework,
         "input": manifest.input.model_dump(mode="json"),
         "preprocess": manifest.preprocess.model_dump(mode="json"),
-        "output": {
-            "num_classes": manifest.output.num_classes,
-            "labels": manifest.output.labels,
+        "output": output_meta,
+        "quantization": {
+            "leak_policy": manifest.quantization.leak_policy,
+            "min_unique_bins": manifest.quantization.min_unique_bins,
         },
         "evaluation_dataset": {
-            "split": eval_plan.provenance.split,
-            "count": eval_plan.provenance.sample_count,
-            "name": eval_plan.provenance.name,
-            "is_fallback_dataset": eval_plan.provenance.is_fallback_dataset,
-            "fallback_label": eval_plan.provenance.fallback_label,
-            "dataset_sha256": eval_plan.dataset_sha256,
+            "split": dataset_provenance.split,
+            "count": dataset_provenance.sample_count,
+            "name": dataset_provenance.name,
+            "is_fallback_dataset": dataset_provenance.is_fallback_dataset,
+            "fallback_label": dataset_provenance.fallback_label,
+            "is_subset": dataset_provenance.is_subset,
+            "subset_label": dataset_provenance.subset_label,
+            "dataset_sha256": dataset_sha256,
         },
         "metrics": manifest.metrics,
         "variants": [
@@ -459,6 +493,67 @@ def _compute_evaluate_stage_input_hash(
         tool_versions=_build_locked_eval_tool_versions(lock),
         seed=manifest.datasets.evaluation.seed,
     )
+
+
+def _save_npy_atomic(path: Path, arr: NDArray[np.float32]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    with tmp_path.open("wb") as fh:
+        np.save(fh, arr, allow_pickle=False)
+    os.replace(tmp_path, path)
+    return path
+
+
+def _resolve_detection_output_names(output_specs: list[OutputTensorSpec]) -> tuple[str, str]:
+    boxes_name: str | None = None
+    scores_name: str | None = None
+    for spec in output_specs:
+        if spec.role == "boxes_norm":
+            boxes_name = spec.name
+        elif spec.role == "class_scores":
+            scores_name = spec.name
+    if boxes_name is None and len(output_specs) >= 1:
+        boxes_name = output_specs[0].name
+    if scores_name is None and len(output_specs) >= 2:
+        scores_name = output_specs[1].name
+    if boxes_name is None or scores_name is None:
+        raise ValueError("Detection evaluation requires two output tensor specs (boxes, scores).")
+    return boxes_name, scores_name
+
+
+def _decode_detection_outputs(
+    outputs_by_name: dict[str, NDArray[np.float32]],
+    samples: list[CocoEvalSample],
+    manifest: ZooModelManifest,
+) -> dict[int, list[DecodedDetection]]:
+    if not manifest.output.tensors or manifest.output.postprocess is None:
+        raise ValueError("Detection manifest must define output.tensors and output.postprocess.")
+    boxes_name, scores_name = _resolve_detection_output_names(manifest.output.tensors)
+    boxes_batch = outputs_by_name[boxes_name]
+    scores_batch = outputs_by_name[scores_name]
+    post = manifest.output.postprocess
+    _, input_h, input_w, _ = manifest.input.shape
+    raw_resize = manifest.preprocess.resize_mode
+    resize_mode: str = (
+        raw_resize if raw_resize in ("letterbox", "bilinear", "none") else "letterbox"
+    )
+
+    decoded: dict[int, list[DecodedDetection]] = {}
+    for idx, sample in enumerate(samples):
+        decoded[sample.image_id] = decode_split_outputs(
+            boxes_batch[idx],
+            scores_batch[idx],
+            conf_threshold=post.eval_conf_threshold,
+            iou_threshold=post.eval_iou_threshold,
+            max_detections=post.max_detections,
+            input_width=input_w,
+            input_height=input_h,
+            orig_width=sample.orig_width,
+            orig_height=sample.orig_height,
+            resize_mode=resize_mode,  # type: ignore[arg-type]
+            box_format=post.box_format,
+        )
+    return decoded
 
 
 def _try_restore_cached_evaluate(
@@ -595,18 +690,30 @@ def run_evaluate_stage(
 
     try:
         manifest, manifest_path = load_zoo_model_by_id(model_id, zoo_dir=zoo_root)
-        if manifest.task != "classification":
+        if manifest.task not in ("classification", "detection"):
             raise EdgeForgeConvertError(
                 build_stage_failure_error(
                     stage="evaluate",
                     message=(
                         f"Model {manifest.id!r} declares task={manifest.task!r}; "
-                        "only 'classification' evaluation is supported."
+                        "only 'classification' and 'detection' evaluation are supported."
                     ),
                     remediation=(
-                        "Detection and audio classification metrics are outside the current "
-                        "evaluation scope; select a classification zoo model."
+                        "Select a classification or object-detection zoo model for evaluation."
                     ),
+                )
+            )
+        if manifest.task == "detection" and (
+            not manifest.output.tensors or manifest.output.postprocess is None
+        ):
+            raise EdgeForgeConvertError(
+                build_stage_failure_error(
+                    stage="evaluate",
+                    message=(
+                        f"Detection model {manifest.id!r} must declare output.tensors "
+                        "and output.postprocess in its zoo manifest."
+                    ),
+                    remediation="Add output.tensors and output.postprocess to the zoo YAML.",
                 )
             )
         if manifest.source.framework == "pytorch":
@@ -653,13 +760,28 @@ def run_evaluate_stage(
         )
         stage_inputs = [manifest_digest, weights_digest, *(rv.digest for rv in resolved_variants)]
 
-        eval_plan = select_evaluation_dataset(manifest)
-        effective_workers = resolve_effective_workers(workers, eval_plan.provenance.sample_count)
+        cls_plan: EvaluationDatasetPlan | None = None
+        det_samples: list[CocoEvalSample] | None = None
+        det_annotations_path: Path | None = None
+        if manifest.task == "classification":
+            cls_plan = select_evaluation_dataset(manifest)
+            dataset_provenance = cls_plan.provenance
+            dataset_sha256 = cls_plan.dataset_sha256
+        else:
+            det_samples, dataset_provenance, det_annotations_path = (
+                select_detection_evaluation_dataset(manifest)
+            )
+            dataset_sha256 = dataset_provenance.dataset_sha256 or compute_sha256(
+                det_annotations_path
+            )
+
+        effective_workers = resolve_effective_workers(workers, dataset_provenance.sample_count)
         stage_input_hash = _compute_evaluate_stage_input_hash(
             store,
             manifest=manifest,
             stage_inputs=stage_inputs,
-            eval_plan=eval_plan,
+            dataset_provenance=dataset_provenance,
+            dataset_sha256=dataset_sha256,
             resolved_variants=resolved_variants,
             lock=lock,
         )
@@ -693,6 +815,22 @@ def run_evaluate_stage(
                         stage_outputs, prior_found[1] if prior_found else None
                     )
                     duration_sec = round(max(0.0, time.monotonic() - t_stage_start), 4)
+                    cached_params: dict[str, Any] = {
+                        "execution_device": "cpu",
+                        "source_execution_device": cached_src_device,
+                        "workers": effective_workers,
+                        "dataset_name": dataset_provenance.name,
+                        "dataset_split": dataset_provenance.split,
+                        "dataset_sha256": dataset_sha256,
+                        "is_fallback_dataset": dataset_provenance.is_fallback_dataset,
+                        "is_subset": dataset_provenance.is_subset,
+                        "subset_label": dataset_provenance.subset_label,
+                        "variants": [rv.variant for rv in resolved_variants],
+                        "stage_input_hash": stage_input_hash,
+                        "cache_hit": True,
+                    }
+                    if cached_report.recommended_variant is not None:
+                        cached_params["recommended_variant"] = cached_report.recommended_variant
                     cached_manifest = RunStageManifest(
                         schema_version="1.3.0",
                         model_id=manifest.id,
@@ -701,18 +839,7 @@ def run_evaluate_stage(
                         inputs=stage_inputs,
                         outputs=stage_outputs,
                         tool_versions=cached_versions,
-                        parameters={
-                            "execution_device": "cpu",
-                            "source_execution_device": cached_src_device,
-                            "workers": effective_workers,
-                            "dataset_name": eval_plan.provenance.name,
-                            "dataset_split": eval_plan.provenance.split,
-                            "dataset_sha256": eval_plan.dataset_sha256,
-                            "is_fallback_dataset": eval_plan.provenance.is_fallback_dataset,
-                            "variants": [rv.variant for rv in resolved_variants],
-                            "stage_input_hash": stage_input_hash,
-                            "cache_hit": True,
-                        },
+                        parameters=cached_params,
                         seed=manifest.datasets.evaluation.seed,
                         git=git_info,
                         timestamp_utc=utc_now_iso(),
@@ -738,19 +865,42 @@ def run_evaluate_stage(
                     )
 
         tmp_dir.mkdir(parents=True, exist_ok=True)
-        eval_data = preprocess_evaluation_dataset(
-            eval_plan,
-            manifest,
-            dest_npy_path=tmp_dir / "eval_samples_nhwc.npy",
-        )
+        if manifest.task == "classification":
+            assert cls_plan is not None
+            eval_data = preprocess_evaluation_dataset(
+                cls_plan,
+                manifest,
+                dest_npy_path=tmp_dir / "eval_samples_nhwc.npy",
+            )
+            samples_npy_path = eval_data.samples_npy_path
+            samples_nhwc_arr = eval_data.samples_nhwc
+        else:
+            assert det_samples is not None
+            det_sample_paths = preprocess_detection_evaluation_dataset(
+                manifest,
+                det_samples,
+                tmp_dir / "preprocessed_samples",
+            )
+            stacked_det = np.stack(
+                [np.load(p, allow_pickle=False).astype(np.float32) for p in det_sample_paths],
+                axis=0,
+            ).astype(np.float32)
+            samples_npy_path = _save_npy_atomic(tmp_dir / "eval_samples_nhwc.npy", stacked_det)
+            samples_nhwc_arr = stacked_det
 
         # Baseline 1: source-framework FP32 in isolated torch-export subprocess
         _emit_progress(
             progress,
             f"[evaluate] source FP32 ({manifest.source.framework}): "
-            f"evaluating {eval_data.provenance.sample_count} samples...",
+            f"evaluating {dataset_provenance.sample_count} samples...",
         )
         src_logits_path = tmp_dir / "source_fp32_logits.npy"
+        src_npz_path = tmp_dir / "source_fp32_outputs.npz" if manifest.task == "detection" else None
+        output_specs_dicts = (
+            [spec.model_dump(mode="json") for spec in manifest.output.tensors]
+            if manifest.output.tensors is not None
+            else None
+        )
         src_req = TorchEvalWorkerRequest(
             model_id=manifest.id,
             run_id=active_run_id,
@@ -760,8 +910,10 @@ def run_evaluate_stage(
             input_shape_nhwc=manifest.input.shape,
             layout_source=manifest.input.layout_source,
             num_classes=manifest.output.num_classes,
-            samples_npy_path=str(eval_data.samples_npy_path),
+            samples_npy_path=str(samples_npy_path),
             output_logits_npy_path=str(src_logits_path),
+            output_tensors_npz_path=str(src_npz_path) if src_npz_path is not None else None,
+            output_specs=output_specs_dicts,
             log_file_path=str(stage_dir / "stage.log"),
         )
         src_event = run_torch_eval_worker(
@@ -769,8 +921,6 @@ def run_evaluate_stage(
             tmp_dir / "evaluate_source_fp32.request.json",
             python_executable=torch_python,
         )
-        src_logits = np.load(src_logits_path, allow_pickle=False).astype(np.float32)
-        src_metrics = compute_classification_metrics(src_logits, eval_data.labels)
         raw_src_device = str(src_event.payload.get("source_execution_device") or "cpu")
         src_device: SourceExecutionDevice = "cuda" if raw_src_device == "cuda" else "cpu"
         src_wall_sec = round(max(0.0, float(src_event.payload.get("eval_wall_time_sec", 0.0))), 4)
@@ -782,78 +932,214 @@ def run_evaluate_stage(
         # Baseline 2 + quantized variants: CPU-only LiteRT ProcessPoolExecutor evaluation
         fp32_resolved = resolved_variants[0]
         fp32_size_bytes = fp32_resolved.digest.size_bytes
-        variant_results_raw: list[tuple[_ResolvedVariantArtifact, NDArray[np.float32], float]] = []
-        for rv in resolved_variants:
-            fixture_ctx = _build_fixture_context_if_applicable(
-                rv, manifest=manifest, weights_path=weights_path
-            )
-            progress_cb = _make_variant_progress_callback(
-                enabled=progress,
-                variant=rv.variant,
-                workers_count=effective_workers,
-            )
-            v_logits, v_wall, _ = evaluate_tflite_in_pool(
-                rv.path,
-                eval_data.samples_nhwc,
-                workers=effective_workers,
-                fixture_context=fixture_ctx,
-                progress_callback=progress_cb,
-            )
-            variant_results_raw.append((rv, v_logits, v_wall))
+        recommended_variant: VariantName | None = None
+        recommended_variant_reason: str | None = None
 
-        fp32_metrics = compute_classification_metrics(variant_results_raw[0][1], eval_data.labels)
-        conv_abs_drop, conv_rel_drop = compute_accuracy_loss(src_metrics.top1, fp32_metrics.top1)
-        conversion_loss = ConversionLossRecord(
-            source_framework=manifest.source.framework,
-            metric_name="top1",
-            source_fp32_value=src_metrics.top1,
-            tflite_fp32_value=fp32_metrics.top1,
-            absolute_drop_pp=conv_abs_drop,
-            relative_drop_pct=conv_rel_drop,
-            source_execution_device=src_device,
-            source_eval_wall_time_sec=src_wall_sec,
-            source_metrics=src_metrics,
-        )
-
-        variant_records: list[VariantEvaluationRecord] = []
-        for rv, v_logits, v_wall in variant_results_raw:
-            v_metrics = compute_classification_metrics(v_logits, eval_data.labels)
-            if rv.variant == "fp32":
-                q_abs, q_rel = 0.0, 0.0
-                comp_ratio = 1.0
-            else:
-                q_abs, q_rel = compute_accuracy_loss(fp32_metrics.top1, v_metrics.top1)
-                comp_ratio = round(fp32_size_bytes / rv.digest.size_bytes, 4)
-
-            variant_records.append(
-                VariantEvaluationRecord(
-                    variant=rv.variant,
-                    model_sha256=rv.digest.sha256,
-                    metrics=v_metrics,
-                    primary_metric_name="top1",
-                    quantization_loss=QuantizationLossRecord(
-                        baseline_variant="fp32",
-                        absolute_drop_pp=q_abs,
-                        relative_drop_pct=q_rel,
-                    ),
-                    file_size_bytes=rv.digest.size_bytes,
-                    compression_ratio=comp_ratio,
-                    eval_wall_time_sec=v_wall,
-                    mcu_deployable=rv.mcu_deployable,
-                    mcu_deployable_reason=rv.mcu_deployable_reason,
+        if manifest.task == "classification":
+            src_logits = np.load(src_logits_path, allow_pickle=False).astype(np.float32)
+            src_metrics = compute_classification_metrics(src_logits, eval_data.labels)
+            cls_results_raw: list[tuple[_ResolvedVariantArtifact, NDArray[np.float32], float]] = []
+            for rv in resolved_variants:
+                fixture_ctx = _build_fixture_context_if_applicable(
+                    rv, manifest=manifest, weights_path=weights_path
                 )
+                progress_cb = _make_variant_progress_callback(
+                    enabled=progress,
+                    variant=rv.variant,
+                    workers_count=effective_workers,
+                )
+                v_logits, v_wall, _ = evaluate_tflite_in_pool(
+                    rv.path,
+                    samples_nhwc_arr,
+                    workers=effective_workers,
+                    fixture_context=fixture_ctx,
+                    progress_callback=progress_cb,
+                )
+                cls_results_raw.append((rv, v_logits, v_wall))
+
+            fp32_cls_metrics = compute_classification_metrics(
+                cls_results_raw[0][1], eval_data.labels
+            )
+            conv_abs_drop, conv_rel_drop = compute_accuracy_loss(
+                src_metrics.top1, fp32_cls_metrics.top1
+            )
+            conversion_loss = ConversionLossRecord(
+                source_framework=manifest.source.framework,
+                metric_name="top1",
+                source_fp32_value=src_metrics.top1,
+                tflite_fp32_value=fp32_cls_metrics.top1,
+                absolute_drop_pp=conv_abs_drop,
+                relative_drop_pct=conv_rel_drop,
+                source_execution_device=src_device,
+                source_eval_wall_time_sec=src_wall_sec,
+                source_metrics=src_metrics,
             )
 
-        report = EvaluationReport(
-            schema_version="1.3.0",
-            model_id=manifest.id,
-            run_id=active_run_id,
-            task="classification",
-            execution_device="cpu",
-            dataset_provenance=eval_data.provenance,
-            conversion_loss=conversion_loss,
-            variants=variant_records,
-        )
+            variant_records: list[VariantEvaluationRecord] = []
+            for rv, v_logits, v_wall in cls_results_raw:
+                v_metrics = compute_classification_metrics(v_logits, eval_data.labels)
+                if rv.variant == "fp32":
+                    q_abs, q_rel = 0.0, 0.0
+                    comp_ratio = 1.0
+                else:
+                    q_abs, q_rel = compute_accuracy_loss(fp32_cls_metrics.top1, v_metrics.top1)
+                    comp_ratio = round(fp32_size_bytes / rv.digest.size_bytes, 4)
+
+                variant_records.append(
+                    VariantEvaluationRecord(
+                        variant=rv.variant,
+                        model_sha256=rv.digest.sha256,
+                        metrics=v_metrics,
+                        primary_metric_name="top1",
+                        quantization_loss=QuantizationLossRecord(
+                            baseline_variant="fp32",
+                            absolute_drop_pp=q_abs,
+                            relative_drop_pct=q_rel,
+                        ),
+                        file_size_bytes=rv.digest.size_bytes,
+                        compression_ratio=comp_ratio,
+                        eval_wall_time_sec=v_wall,
+                        mcu_deployable=rv.mcu_deployable,
+                        mcu_deployable_reason=rv.mcu_deployable_reason,
+                    )
+                )
+
+            report = EvaluationReport(
+                schema_version="1.3.0",
+                model_id=manifest.id,
+                run_id=active_run_id,
+                task="classification",
+                execution_device="cpu",
+                dataset_provenance=dataset_provenance,
+                conversion_loss=conversion_loss,
+                variants=variant_records,
+            )
+        else:
+            assert det_samples is not None
+            assert det_annotations_path is not None
+            assert src_npz_path is not None
+            assert output_specs_dicts is not None
+            assert manifest.output.tensors is not None
+
+            with np.load(src_npz_path, allow_pickle=False) as src_npz:
+                src_outputs = {
+                    name: np.asarray(src_npz[name], dtype=np.float32) for name in src_npz.files
+                }
+            evaluated_ids = [s.image_id for s in det_samples]
+            src_decoded = _decode_detection_outputs(src_outputs, det_samples, manifest)
+            src_det_metrics = compute_coco_map50(
+                det_annotations_path, src_decoded, evaluated_image_ids=evaluated_ids
+            )
+
+            det_results_raw: list[
+                tuple[
+                    _ResolvedVariantArtifact,
+                    dict[str, NDArray[np.float32]],
+                    dict[str, int],
+                    float,
+                ]
+            ] = []
+            for rv in resolved_variants:
+                fixture_ctx = _build_fixture_context_if_applicable(
+                    rv, manifest=manifest, weights_path=weights_path
+                )
+                progress_cb = _make_variant_progress_callback(
+                    enabled=progress,
+                    variant=rv.variant,
+                    workers_count=effective_workers,
+                )
+                v_outputs, v_unique_counts, v_wall, _ = evaluate_tflite_multi_output_in_pool(
+                    rv.path,
+                    samples_nhwc_arr,
+                    output_specs=output_specs_dicts,
+                    workers=effective_workers,
+                    fixture_context=fixture_ctx,
+                    progress_callback=progress_cb,
+                )
+                det_results_raw.append((rv, v_outputs, v_unique_counts, v_wall))
+
+            fp32_det_outputs = det_results_raw[0][1]
+            fp32_decoded = _decode_detection_outputs(fp32_det_outputs, det_samples, manifest)
+            fp32_det_metrics = compute_coco_map50(
+                det_annotations_path, fp32_decoded, evaluated_image_ids=evaluated_ids
+            )
+            conv_abs_drop, conv_rel_drop = compute_accuracy_loss(
+                src_det_metrics.map50, fp32_det_metrics.map50
+            )
+            conversion_loss = ConversionLossRecord(
+                source_framework=manifest.source.framework,
+                metric_name="mAP@50",
+                source_fp32_value=src_det_metrics.map50,
+                tflite_fp32_value=fp32_det_metrics.map50,
+                absolute_drop_pp=conv_abs_drop,
+                relative_drop_pct=conv_rel_drop,
+                source_execution_device=src_device,
+                source_eval_wall_time_sec=src_wall_sec,
+                source_metrics=src_det_metrics,
+            )
+
+            variant_records = []
+            for rv, v_outputs, v_unique_counts, v_wall in det_results_raw:
+                v_decoded = _decode_detection_outputs(v_outputs, det_samples, manifest)
+                v_det_metrics = compute_coco_map50(
+                    det_annotations_path, v_decoded, evaluated_image_ids=evaluated_ids
+                )
+                output_reports, collapse_detected = inspect_multi_output_quantization(
+                    rv.path,
+                    output_specs=manifest.output.tensors,
+                    fp32_outputs=fp32_det_outputs,
+                    variant_outputs=v_outputs,
+                    unique_quantized_counts=v_unique_counts,
+                    min_unique_bins=manifest.quantization.min_unique_bins,
+                )
+                if rv.variant == "fp32":
+                    q_abs, q_rel = 0.0, 0.0
+                    comp_ratio = 1.0
+                else:
+                    q_abs, q_rel = compute_accuracy_loss(
+                        fp32_det_metrics.map50, v_det_metrics.map50
+                    )
+                    comp_ratio = round(fp32_size_bytes / rv.digest.size_bytes, 4)
+
+                variant_records.append(
+                    VariantEvaluationRecord(
+                        variant=rv.variant,
+                        model_sha256=rv.digest.sha256,
+                        metrics=v_det_metrics,
+                        primary_metric_name="mAP@50",
+                        quantization_loss=QuantizationLossRecord(
+                            baseline_variant="fp32",
+                            absolute_drop_pp=q_abs,
+                            relative_drop_pct=q_rel,
+                        ),
+                        file_size_bytes=rv.digest.size_bytes,
+                        compression_ratio=comp_ratio,
+                        eval_wall_time_sec=v_wall,
+                        mcu_deployable=rv.mcu_deployable,
+                        mcu_deployable_reason=rv.mcu_deployable_reason,
+                        output_tensors=output_reports,
+                        collapse_detected=collapse_detected,
+                    )
+                )
+
+            rec_name, rec_reason = select_recommended_detection_variant(
+                variant_records, fp32_map50=fp32_det_metrics.map50
+            )
+            recommended_variant = rec_name  # type: ignore[assignment]
+            recommended_variant_reason = rec_reason
+
+            report = EvaluationReport(
+                schema_version="1.5.0",
+                model_id=manifest.id,
+                run_id=active_run_id,
+                task="detection",
+                execution_device="cpu",
+                dataset_provenance=dataset_provenance,
+                conversion_loss=conversion_loss,
+                variants=variant_records,
+                recommended_variant=recommended_variant,
+                recommended_variant_reason=recommended_variant_reason,
+            )
         summary_text = format_evaluation_summary(report)
 
         eval_tmp = tmp_dir / "evaluation.json.tmp"
@@ -893,6 +1179,23 @@ def run_evaluate_stage(
         rerun_cmp = compute_rerun_comparison(stage_outputs, prior_found[1] if prior_found else None)
         duration_sec = round(max(0.0, time.monotonic() - t_stage_start), 4)
 
+        eval_params: dict[str, Any] = {
+            "execution_device": "cpu",
+            "source_execution_device": src_device,
+            "workers": effective_workers,
+            "dataset_name": dataset_provenance.name,
+            "dataset_split": dataset_provenance.split,
+            "dataset_sha256": dataset_sha256,
+            "is_fallback_dataset": dataset_provenance.is_fallback_dataset,
+            "is_subset": dataset_provenance.is_subset,
+            "subset_label": dataset_provenance.subset_label,
+            "variants": [rv.variant for rv in resolved_variants],
+            "stage_input_hash": stage_input_hash,
+            "cache_hit": False,
+        }
+        if recommended_variant is not None:
+            eval_params["recommended_variant"] = recommended_variant
+
         stage_manifest = RunStageManifest(
             schema_version="1.3.0",
             model_id=manifest.id,
@@ -901,18 +1204,7 @@ def run_evaluate_stage(
             inputs=stage_inputs,
             outputs=stage_outputs,
             tool_versions=tool_versions,
-            parameters={
-                "execution_device": "cpu",
-                "source_execution_device": src_device,
-                "workers": effective_workers,
-                "dataset_name": eval_data.provenance.name,
-                "dataset_split": eval_data.provenance.split,
-                "dataset_sha256": eval_data.dataset_sha256,
-                "is_fallback_dataset": eval_data.provenance.is_fallback_dataset,
-                "variants": [rv.variant for rv in resolved_variants],
-                "stage_input_hash": stage_input_hash,
-                "cache_hit": False,
-            },
+            parameters=eval_params,
             seed=manifest.datasets.evaluation.seed,
             git=git_info,
             timestamp_utc=utc_now_iso(),

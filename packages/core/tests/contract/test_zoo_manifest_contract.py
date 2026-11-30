@@ -11,12 +11,22 @@ from referencing import Registry
 
 from edgeforge_core.errors import EdgeForgeConvertError
 from edgeforge_core.manifest import load_zoo_manifest
+from edgeforge_core.mcu_targets import (
+    DEFAULT_MCU_TARGETS_DIR,
+    list_mcu_targets,
+    load_mcu_target,
+    load_mcu_target_by_name,
+)
 from tests.conftest import CONTRACTS_ROOT, PACKAGE_ROOT, validate_against_contract_schema
 
 ZOO_CONTRACT_DIR = CONTRACTS_ROOT / "zoo-manifest"
 VALID_FIXTURES = sorted((ZOO_CONTRACT_DIR / "fixtures" / "valid").glob("model-manifest--*.yaml"))
 INVALID_FIXTURES = sorted(
     (ZOO_CONTRACT_DIR / "fixtures" / "invalid").glob("model-manifest--*.yaml")
+)
+VALID_TARGET_FIXTURES = sorted((ZOO_CONTRACT_DIR / "fixtures" / "valid").glob("mcu-target--*.yaml"))
+INVALID_TARGET_FIXTURES = sorted(
+    (ZOO_CONTRACT_DIR / "fixtures" / "invalid").glob("mcu-target--*.yaml")
 )
 
 
@@ -163,3 +173,91 @@ def test_zoo_manifest_v120_quantization_policy_and_floatio(
         "zoo-manifest/schemas/model-manifest.schema.json",
         contracts_registry,
     )
+
+
+@pytest.mark.parametrize("fixture_path", VALID_TARGET_FIXTURES, ids=lambda p: p.name)
+def test_contract_valid_mcu_target_fixtures_conform(
+    fixture_path: Path,
+    contracts_registry: Registry[Any],
+) -> None:
+    """Every valid zoo-manifest MCU target fixture passes schema and McuTargetProfile."""
+    assert VALID_TARGET_FIXTURES
+    raw = yaml.safe_load(fixture_path.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        raw,
+        "zoo-manifest/schemas/mcu-target.schema.json",
+        contracts_registry,
+    )
+    target = load_mcu_target(fixture_path)
+    assert target.name == raw["name"]
+
+
+@pytest.mark.parametrize("fixture_path", INVALID_TARGET_FIXTURES, ids=lambda p: p.name)
+def test_contract_invalid_mcu_target_fixtures_fail_clearly(fixture_path: Path) -> None:
+    """Every invalid zoo-manifest MCU target fixture raises structured profile validation error."""
+    assert INVALID_TARGET_FIXTURES
+    with pytest.raises(EdgeForgeConvertError) as exc_info:
+        load_mcu_target(fixture_path)
+    assert exc_info.value.structured_error.stage == "profile"
+    assert exc_info.value.structured_error.message
+
+
+def test_committed_mcu_targets_and_mobilenet_export_targets_conform(
+    contracts_registry: Registry[Any],
+) -> None:
+    """Committed zoo/mcu_targets/*.yaml and mobilenetv2_035_96 export.mcu_targets align cleanly."""
+    targets = list_mcu_targets(DEFAULT_MCU_TARGETS_DIR)
+    assert len(targets) >= 4
+    for profile, path in targets:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        validate_against_contract_schema(
+            raw,
+            "zoo-manifest/schemas/mcu-target.schema.json",
+            contracts_registry,
+        )
+        validate_against_contract_schema(
+            profile.model_dump(mode="json"),
+            "zoo-manifest/schemas/mcu-target.schema.json",
+            contracts_registry,
+        )
+
+    curated = load_zoo_manifest(PACKAGE_ROOT / "zoo" / "models" / "mobilenetv2_035_96.yaml")
+    assert curated.export.mcu_targets == ["cortex_m7_512k", "at32f435zmt7"]
+    for target_name in curated.export.mcu_targets:
+        loaded_profile, _ = load_mcu_target_by_name(target_name)
+        assert loaded_profile.name == target_name
+
+
+def test_curated_yolov8n_320_manifest_conforms(
+    contracts_registry: Registry[Any],
+) -> None:
+    """Curated yolov8n_320.yaml conforms to zoo-manifest v1.4.0, AGPL-3.0, and MCU targets."""
+    yolo_path = PACKAGE_ROOT / "zoo" / "models" / "yolov8n_320.yaml"
+    raw_yolo = yaml.safe_load(yolo_path.read_text(encoding="utf-8"))
+    validate_against_contract_schema(
+        raw_yolo,
+        "zoo-manifest/schemas/model-manifest.schema.json",
+        contracts_registry,
+    )
+    m_yolo = load_zoo_manifest(yolo_path)
+    assert m_yolo.id == "yolov8n_320"
+    assert m_yolo.task == "detection"
+    assert m_yolo.source.license == "AGPL-3.0"
+    assert m_yolo.source.weights.committed_to_repo is False
+    assert m_yolo.input.shape == [1, 320, 320, 3]
+    assert m_yolo.preprocess.resize_mode == "letterbox"
+    assert m_yolo.output.kind == "yolo_split_norm"
+    assert m_yolo.output.num_classes == 80
+    assert len(m_yolo.output.labels) == 80
+    assert m_yolo.output.tensors is not None
+    assert [t.role for t in m_yolo.output.tensors] == ["boxes_norm", "class_scores"]
+    assert m_yolo.export.opset == 12
+    assert set(m_yolo.export.mcu_targets) == {
+        "cortex_m4_64k",
+        "cortex_m33_256k",
+        "cortex_m7_512k",
+        "at32f435zmt7",
+    }
+    for target_name in m_yolo.export.mcu_targets:
+        loaded_profile, _ = load_mcu_target_by_name(target_name)
+        assert loaded_profile.name == target_name

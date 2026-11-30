@@ -94,3 +94,32 @@ Both `fetch_imagenette.py` and `fetch_imagenetv2.py` verify archive checksums wh
 - **Strict Disjointness**: Before quantization (`int8_full`) or evaluation (`evaluate`) launches any worker, EdgeForge checks content SHA-256 hashes, canonical file paths, and explicit `sample_id` values across `datasets.calibration` and `datasets.evaluation`. Any overlap fails fast with zero partial artifacts.
 - **Fallback Labeling**: Every evaluation on Imagenette2, ImageNetV2, or a synthetic test fixture sets `dataset_provenance.is_fallback_dataset = true` with an explicit `fallback_label` in `evaluation.json` and displays a `[FALLBACK DATASET]` banner in `summary.md` and CLI output.
 - **Repository Hygiene**: Keep all downloaded or prepared datasets exclusively under gitignored paths (`data/local/`, `data/raw/`, `data/downloads/`, or `/var/lib/edgeforge/datasets/`). Never commit images, `.npy` arrays, `.tar`/`.tgz`/`.zip` archives, or model weights.
+
+---
+
+## COCO 2017 Detection Subsets (YOLOv8n)
+
+For `yolov8n_320`, `packages/core/zoo/models/yolov8n_320.yaml` expects disjoint calibration and evaluation subsets under `/var/lib/edgeforge/datasets/coco2017_subset`:
+
+- `train/`: `200` calibration images deterministically sampled from COCO `train2017`
+- `val/`: `500` evaluation images deterministically sampled from COCO `val2017` (`seed=42`)
+- `annotations/instances_val2017_subset500.json`: filtered COCO ground-truth annotations matching the `500` `val2017` subset images
+- `dataset_meta.json`: SHA-256 checksums, seed, split sizes, and disjointness record
+
+Run the fetcher script (outside git; datasets and weights are never committed):
+
+```bash
+python data/scripts/fetch_coco2017_subsets.py \
+  --output-dir /var/lib/edgeforge/datasets/coco2017_subset \
+  --calibration-count 200 \
+  --evaluation-count 500 \
+  --seed 42
+```
+
+For one-command provisioning of both the COCO 2017 subsets (into `data/local/coco2017_subset`, symlinked to `/var/lib/edgeforge/datasets/coco2017_subset`) and the gitignored YOLOv8n weights (`packages/core/cache/weights/yolov8n.pt`, Ultralytics AGPL-3.0), run:
+
+```bash
+./packages/core/scripts/setup_venvs.sh --yolov8n-only
+```
+
+Evaluation on the `500`-image `val2017` subset reports `mAP@50` via `pycocotools` and is always labeled as a seeded subset (`is_subset=true`, `subset_label="COCO val2017 subset (500 images, seed=42)"`) in all JSON records, Markdown summaries, and CLI output.

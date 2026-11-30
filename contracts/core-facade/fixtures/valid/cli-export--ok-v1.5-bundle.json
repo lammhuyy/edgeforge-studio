@@ -1,0 +1,105 @@
+{
+  "schema_version": "1.5.0",
+  "command": "export",
+  "ok": true,
+  "data": {
+    "bundle_dir_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full",
+    "tflite_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/model_mobilenetv2_035_96_int8_full.tflite",
+    "header_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/model_data.h",
+    "source_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/model_data.cc",
+    "resolver_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/model_ops_resolver.h",
+    "readme_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/README_integration.md",
+    "metadata_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/model_metadata.json",
+    "bundle_zip_path_rel": "artifacts/mobilenetv2_035_96/run_20261127_001/export/int8_full/bundle.zip",
+    "out_path": "/tmp/bundle.zip",
+    "bundle_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "bundle_size_bytes": 198432,
+    "files": [
+      "README_integration.md",
+      "model_data.cc",
+      "model_data.h",
+      "model_metadata.json",
+      "model_mobilenetv2_035_96_int8_full.tflite",
+      "model_ops_resolver.h"
+    ],
+    "metadata": {
+      "schema_version": "1.1.0",
+      "model_id": "mobilenetv2_035_96",
+      "run_id": "run_20261127_001",
+      "variant": "int8_full",
+      "model_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "model_filename": "model_mobilenetv2_035_96_int8_full.tflite",
+      "model_size_bytes": 412672,
+      "c_symbol_name": "model_mobilenetv2_035_96_int8_full_data",
+      "c_length_symbol": "model_mobilenetv2_035_96_int8_full_data_len",
+      "tool_version": "0.1.0",
+      "tflm_ops_list_version": "git-20261119-38a8f0f8",
+      "generated_at_utc": "2026-11-27T16:00:00Z",
+      "analysis_mode": "static_analysis_only",
+      "inputs": [
+        {
+          "name": "input_0",
+          "shape": [1, 96, 96, 3],
+          "dtype": "int8",
+          "scale": [0.007843137718737125],
+          "zero_point": [-1],
+          "per_channel": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output_0",
+          "shape": [1, 10],
+          "dtype": "int8",
+          "scale": [0.00390625],
+          "zero_point": [-128],
+          "per_channel": false
+        }
+      ],
+      "preprocess": {
+        "resize_mode": "bilinear",
+        "keep_aspect": false,
+        "color_order": "RGB",
+        "mean": [0.485, 0.456, 0.406],
+        "std": [0.229, 0.224, 0.225],
+        "scale": 0.00392156862745098
+      },
+      "labels": ["airplane", "automobile"],
+      "operators": [
+        {
+          "builtin_code": "CONV_2D",
+          "version": 3,
+          "custom_op_name": null,
+          "classification": "OPTIMIZED",
+          "resolver_method": "AddConv2D",
+          "remediation_hint": null
+        }
+      ],
+      "arena_estimates": {
+        "lower_bound_bytes": 98304,
+        "planned_estimate_bytes": 114688,
+        "label": "estimate",
+        "alignment_bytes": 16
+      },
+      "flash_estimate": {
+        "bytes": 412672,
+        "label": "estimate",
+        "folded_into_arena": false
+      },
+      "target_verdicts": [
+        {
+          "target_name": "cortex_m7_512k",
+          "verdict": "FITS",
+          "verdict_label": "FITS",
+          "margin_pct": 72.0,
+          "limiting_resource": "SRAM"
+        }
+      ],
+      "operator_resolver_snippet": "tflite::MicroMutableOpResolver<1> resolver;\nresolver.AddConv2D();",
+      "mcu_ready": true,
+      "mcu_ready_status": "MCU-READY",
+      "mcu_ready_reasons": ["All operators supported."]
+    }
+  },
+  "error": null
+}

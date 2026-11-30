@@ -99,6 +99,9 @@ class StageWorkerRequest(BaseModel):
     input_artifact_path: str | None = None
     parity_samples_npy_path: str = Field(min_length=1)
     reference_outputs_npy_path: str = Field(min_length=1)
+    reference_outputs_npz_path: str | None = None
+    output_names: list[str] | None = None
+    output_specs: list[dict[str, Any]] | None = None
     output_artifact_path: str = Field(min_length=1)
     parity_report_path: str = Field(min_length=1)
     log_file_path: str = Field(min_length=1)
@@ -126,6 +129,10 @@ class QuantizeWorkerRequest(BaseModel):
     output_artifact_path: str = Field(min_length=1)
     fp32_outputs_npy_path: str | None = None
     variant_outputs_npy_path: str | None = None
+    fp32_outputs_npz_path: str | None = None
+    variant_outputs_npz_path: str | None = None
+    variant_quantized_outputs_npz_path: str | None = None
+    output_specs: list[dict[str, Any]] | None = None
     log_file_path: str = Field(min_length=1)
 
     @model_validator(mode="after")
@@ -144,11 +151,11 @@ class QuantizeWorkerRequest(BaseModel):
             raise ValueError(
                 f"calibration_samples_npy_path is required for full-integer mode {self.mode!r}"
             )
-        if self.mode != "fp16" and (
-            not self.fp32_outputs_npy_path or not self.variant_outputs_npy_path
-        ):
+        has_npy_pair = bool(self.fp32_outputs_npy_path and self.variant_outputs_npy_path)
+        has_npz_pair = bool(self.fp32_outputs_npz_path and self.variant_outputs_npz_path)
+        if self.mode != "fp16" and not (has_npy_pair or has_npz_pair):
             raise ValueError(
-                "fp32_outputs_npy_path and variant_outputs_npy_path are required "
+                "fp32_outputs_{npy,npz}_path and variant_outputs_{npy,npz}_path are required "
                 f"for INT8 mode {self.mode!r}"
             )
         return self
@@ -171,6 +178,8 @@ class TorchEvalWorkerRequest(BaseModel):
     num_classes: int = Field(ge=1)
     samples_npy_path: str = Field(min_length=1)
     output_logits_npy_path: str = Field(min_length=1)
+    output_tensors_npz_path: str | None = None
+    output_specs: list[dict[str, Any]] | None = None
     batch_size: int = Field(default=32, ge=1)
     log_file_path: str = Field(min_length=1)
 
@@ -403,13 +412,16 @@ def run_stage_worker(
     python_executable: str | None = None,
 ) -> WorkerJsonLineEvent:
     """Execute a conversion worker subprocess via shell=False and parse JSON-lines stdout."""
+    cleanup_paths = [Path(request.output_artifact_path), Path(request.parity_report_path)]
+    if request.reference_outputs_npz_path:
+        cleanup_paths.append(Path(request.reference_outputs_npz_path))
     return _execute_worker_subprocess(
         stage=request.stage,
         seed=request.seed,
         request_payload=request.model_dump(mode="json"),
         request_json_path=request_json_path,
         log_file_path=Path(request.log_file_path),
-        cleanup_paths=(Path(request.output_artifact_path), Path(request.parity_report_path)),
+        cleanup_paths=tuple(cleanup_paths),
         python_executable=python_executable,
     )
 
@@ -422,8 +434,13 @@ def run_quantize_worker(
 ) -> WorkerJsonLineEvent:
     """Execute a quantization worker subprocess via shell=False and parse JSON-lines stdout."""
     cleanup: list[Path] = [Path(request.output_artifact_path)]
-    if request.variant_outputs_npy_path:
-        cleanup.append(Path(request.variant_outputs_npy_path))
+    for opt_path in (
+        request.variant_outputs_npy_path,
+        request.variant_outputs_npz_path,
+        request.variant_quantized_outputs_npz_path,
+    ):
+        if opt_path:
+            cleanup.append(Path(opt_path))
     return _execute_worker_subprocess(
         stage=request.stage,
         seed=request.seed,
@@ -442,12 +459,15 @@ def run_torch_eval_worker(
     python_executable: str | None = None,
 ) -> WorkerJsonLineEvent:
     """Execute source-framework FP32 evaluation worker via shell=False in torch-export venv."""
+    cleanup: list[Path] = [Path(request.output_logits_npy_path)]
+    if request.output_tensors_npz_path:
+        cleanup.append(Path(request.output_tensors_npz_path))
     return _execute_worker_subprocess(
         stage=request.stage,
         seed=request.seed,
         request_payload=request.model_dump(mode="json"),
         request_json_path=request_json_path,
         log_file_path=Path(request.log_file_path),
-        cleanup_paths=(Path(request.output_logits_npy_path),),
+        cleanup_paths=tuple(cleanup),
         python_executable=python_executable,
     )

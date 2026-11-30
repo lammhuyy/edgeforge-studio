@@ -1,0 +1,166 @@
+{
+  "schema_version": "1.4.0",
+  "command": "profile",
+  "ok": true,
+  "data": {
+    "profile_path_rel": "artifacts/tiny_cnn/run_20261123_001/profile/profile.json",
+    "profile": {
+      "schema_version": "1.4.0",
+      "model_id": "tiny_cnn",
+      "run_id": "run_20261123_001",
+      "variant": "int8_full",
+      "model_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "analysis_mode": "static_analysis_only",
+      "estimate_disclaimer": "Static-analysis-only estimate: kernel scratch buffers (such as CMSIS-NN scratch allocations) and TFLite Micro interpreter runtime overhead are not fully captured.",
+      "tflm_ops_list_version": "not_evaluated",
+      "model_file_size_bytes": 4096,
+      "parameter_count": 288,
+      "total_buffer_bytes": 289,
+      "subgraph_inputs": [0],
+      "subgraph_outputs": [2],
+      "peak_operator_index": 0,
+      "total_macs": 18432,
+      "total_flops": 36864,
+      "operators": [
+        {
+          "index": 0,
+          "builtin_code": "CONV_2D",
+          "version": 1,
+          "custom_op_name": null,
+          "classification": "UNKNOWN",
+          "remediation_hint": null,
+          "output_size_bytes": 1024,
+          "live_set_bytes": 2048,
+          "macs": 18432,
+          "flops": 36864,
+          "is_peak": true
+        }
+      ],
+      "tensors": [
+        {
+          "index": 0,
+          "name": "input_0",
+          "shape": [1, 32, 32, 1],
+          "dtype": "INT8",
+          "quantization": {
+            "scale": [0.007843137718737125],
+            "zero_point": [-1],
+            "per_channel": false
+          },
+          "buffer_size_bytes": 0,
+          "is_variable": false,
+          "is_constant": false,
+          "byte_size": 1024
+        },
+        {
+          "index": 1,
+          "name": "conv0_weights",
+          "shape": [32, 3, 3, 1],
+          "dtype": "INT8",
+          "quantization": {
+            "scale": [0.012, 0.015],
+            "zero_point": [0, 0],
+            "per_channel": true
+          },
+          "buffer_size_bytes": 288,
+          "is_variable": false,
+          "is_constant": true,
+          "byte_size": 288
+        },
+        {
+          "index": 2,
+          "name": "conv0_out",
+          "shape": [1, 8, 8, 16],
+          "dtype": "INT8",
+          "quantization": {
+            "scale": [0.01568627543747425],
+            "zero_point": [-128],
+            "per_channel": false
+          },
+          "buffer_size_bytes": 0,
+          "is_variable": false,
+          "is_constant": false,
+          "byte_size": 1024
+        },
+        {
+          "index": 3,
+          "name": "scalar_step",
+          "shape": [],
+          "dtype": "INT8",
+          "quantization": null,
+          "buffer_size_bytes": 1,
+          "is_variable": false,
+          "is_constant": true,
+          "byte_size": 1
+        }
+      ],
+      "arena_estimates": {
+        "lower_bound": {
+          "label": "estimate",
+          "method": "max_live_activation_sum",
+          "bytes": 2048
+        },
+        "planned_estimate": {
+          "label": "estimate",
+          "method": "greedy_by_size",
+          "alignment_bytes": 16,
+          "bytes": 2112,
+          "packed_activation_bytes": 2048,
+          "per_tensor_overhead_bytes": 16,
+          "overhead_bytes": 64
+        },
+        "scratch_and_interpreter_captured": false,
+        "persistent_buffers_bytes": 0,
+        "scratch_buffers_estimate_bytes": 0,
+        "persistent_and_scratch_note": "Static estimate only: persistent variable tensor buffers are reported separately; kernel scratch buffers (for example from CMSIS-NN) and TFLite Micro interpreter runtime overhead are not fully captured."
+      },
+      "flash_estimate": {
+        "label": "estimate",
+        "bytes": 4096,
+        "folded_into_arena": false
+      },
+      "target_verdicts": []
+    },
+    "manifest": {
+      "schema_version": "1.4.0",
+      "model_id": "tiny_cnn",
+      "run_id": "run_20261123_001",
+      "stage": "profile",
+      "inputs": [
+        {
+          "name": "tflite_model",
+          "path_rel": "artifacts/tiny_cnn/run_20261123_001/quantize_int8_full/model.int8_full.tflite",
+          "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+          "size_bytes": 4096
+        }
+      ],
+      "outputs": [
+        {
+          "name": "profile_json",
+          "path_rel": "artifacts/tiny_cnn/run_20261123_001/profile/profile.json",
+          "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+          "size_bytes": 1820
+        }
+      ],
+      "tool_versions": {
+        "python": "3.11.10",
+        "edgeforge_core": "0.1.0",
+        "flatbuffers": "25.12.19"
+      },
+      "parameters": {
+        "variant": "int8_full",
+        "alignment_bytes": 16,
+        "per_tensor_overhead_bytes": 16
+      },
+      "seed": 42,
+      "git": {
+        "commit_sha": "abcdef1234567",
+        "dirty": false
+      },
+      "timestamp_utc": "2026-11-23T15:00:00Z",
+      "duration_sec": 0.015,
+      "rerun_comparison": null
+    }
+  },
+  "error": null
+}

@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.5.0",
+  "command": "export",
+  "ok": true,
+  "data": {
+    "bundle_dir_rel": "artifacts/yolov8n/run_20261127_002/export/int8_full",
+    "tflite_path_rel": "artifacts/yolov8n/run_20261127_002/export/int8_full/model_yolov8n_int8_full.tflite",
+    "header_path_rel": "artifacts/yolov8n/run_20261127_002/export/int8_full/model_data.h",
+    "source_path_rel": "artifacts/yolov8n/run_20261127_002/export/int8_full/model_data.cc",
+    "resolver_path_rel": "artifacts/yolov8n/run_20261127_002/export/int8_full/model_ops_resolver.h",
+    "readme_path_rel": "artifacts/yolov8n/run_20261127_002/export/int8_full/README_integration.md",
+    "metadata_path_rel": "artifacts/yolov8n/run_20261127_002/export/int8_full/model_metadata.json",
+    "bundle_zip_path_rel": "artifacts/yolov8n/run_20261127_002/export/int8_full/bundle.zip",
+    "out_path": "/tmp/yolov8n_bundle.zip",
+    "bundle_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "bundle_size_bytes": 1248576,
+    "files": [
+      "README_integration.md",
+      "model_data.cc",
+      "model_data.h",
+      "model_metadata.json",
+      "model_ops_resolver.h",
+      "model_yolov8n_int8_full.tflite"
+    ],
+    "metadata": {
+      "schema_version": "1.1.0",
+      "model_id": "yolov8n",
+      "run_id": "run_20261127_002",
+      "variant": "int8_full",
+      "model_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "model_filename": "model_yolov8n_int8_full.tflite",
+      "model_size_bytes": 3350000,
+      "c_symbol_name": "model_yolov8n_int8_full_data",
+      "c_length_symbol": "model_yolov8n_int8_full_data_len",
+      "tool_version": "0.1.0",
+      "tflm_ops_list_version": "git-20261119-38a8f0f8",
+      "generated_at_utc": "2026-11-27T16:00:00Z",
+      "analysis_mode": "static_analysis_only",
+      "inputs": [
+        {
+          "name": "images",
+          "shape": [1, 320, 320, 3],
+          "dtype": "int8",
+          "scale": [0.00392156862745098],
+          "zero_point": [-128],
+          "per_channel": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "output0",
+          "shape": [1, 84, 2100],
+          "dtype": "int8",
+          "scale": [0.125],
+          "zero_point": [-10],
+          "per_channel": false
+        }
+      ],
+      "preprocess": {
+        "resize_mode": "letterbox",
+        "keep_aspect": true,
+        "color_order": "RGB",
+        "mean": [0.0, 0.0, 0.0],
+        "std": [1.0, 1.0, 1.0],
+        "scale": 0.00392156862745098
+      },
+      "labels": ["person", "bicycle", "car"],
+      "operators": [
+        {
+          "builtin_code": "CONV_2D",
+          "version": 3,
+          "custom_op_name": null,
+          "classification": "OPTIMIZED",
+          "resolver_method": "AddConv2D",
+          "remediation_hint": null
+        },
+        {
+          "builtin_code": "RESIZE_NEAREST_NEIGHBOR",
+          "version": 3,
+          "custom_op_name": null,
+          "classification": "UNSUPPORTED",
+          "resolver_method": null,
+          "remediation_hint": "Replace RESIZE_NEAREST_NEIGHBOR or implement a custom TFLM kernel."
+        }
+      ],
+      "arena_estimates": {
+        "lower_bound_bytes": 1228800,
+        "planned_estimate_bytes": 1392640,
+        "label": "estimate",
+        "alignment_bytes": 16
+      },
+      "flash_estimate": {
+        "bytes": 3350000,
+        "label": "estimate",
+        "folded_into_arena": false
+      },
+      "target_verdicts": [
+        {
+          "target_name": "cortex_m7_1m",
+          "verdict": "DOES_NOT_FIT",
+          "verdict_label": "DOES NOT FIT",
+          "margin_pct": -219.5,
+          "limiting_resource": "Flash"
+        }
+      ],
+      "operator_resolver_snippet": "tflite::MicroMutableOpResolver<1> resolver;\nresolver.AddConv2D();\n// UNSUPPORTED in TFLM baseline: RESIZE_NEAREST_NEIGHBOR",
+      "mcu_ready": false,
+      "mcu_ready_status": "NOT MCU-READY",
+      "mcu_ready_reasons": [
+        "Operator #1 RESIZE_NEAREST_NEIGHBOR is UNSUPPORTED in TFLite Micro."
+      ]
+    }
+  },
+  "error": null
+}

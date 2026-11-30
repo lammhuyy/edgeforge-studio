@@ -1,0 +1,48 @@
+{
+  "schema_version": "1.1.0",
+  "vector_id": "yolo_postprocess_invalid_inverted",
+  "description": "Invalid fixture where expected box has x2 < x1.",
+  "boxes_norm": {
+    "shape": [1, 4, 1],
+    "layout": "cxcywh_norm",
+    "data": [
+      [
+        [0.5],
+        [0.5],
+        [0.25],
+        [0.25]
+      ]
+    ]
+  },
+  "class_scores": {
+    "shape": [1, 2, 1],
+    "layout": "class_probs",
+    "data": [
+      [
+        [0.9],
+        [0.1]
+      ]
+    ]
+  },
+  "params": {
+    "conf_threshold": 0.25,
+    "iou_threshold": 0.45,
+    "max_detections": 10,
+    "input_width": 320,
+    "input_height": 320,
+    "orig_width": 640,
+    "orig_height": 480,
+    "resize_mode": "letterbox"
+  },
+  "expected_boxes": [
+    {
+      "xyxy": [400.0, 160.0, 240.0, 320.0],
+      "class_id": 0,
+      "score": 0.9
+    }
+  ],
+  "tolerance": {
+    "coord_atol": 0.0001,
+    "score_atol": 0.00001
+  }
+}

@@ -64,7 +64,9 @@ def _resolve_weights_path(
                     stage="zoo",
                     message=f"Local model weights not found at {weights_spec.location!r}.",
                     remediation=(
-                        "Ensure the configured weights file exists locally before running convert."
+                        "Provision local uncommitted weights matching manifest "
+                        "source.weights.location (see data/README.md and "
+                        "scripts/setup_venvs.sh --yolov8n-only; never commit weights)."
                     ),
                 )
             )
@@ -241,6 +243,22 @@ def run_convert_stage(
         s1_parity_dest = s1_dir / "parity_report.json"
         s1_manifest_dest = s1_dir / "manifest.json"
         s1_ref_outputs_tmp = tmp_dir / "source_to_onnx_outputs.npy"
+        output_specs_payload = (
+            [t.model_dump(mode="json") for t in manifest.output.tensors]
+            if manifest.output.tensors
+            else None
+        )
+        output_names_payload = (
+            [t.name for t in manifest.output.tensors] if manifest.output.tensors else None
+        )
+        s1_ref_npz_tmp = (
+            tmp_dir / "source_to_onnx_outputs.npz"
+            if output_names_payload and len(output_names_payload) > 1
+            else None
+        )
+        s1_output_subset: dict[str, Any] = {"num_classes": manifest.output.num_classes}
+        if manifest.output.tensors:
+            s1_output_subset["tensors"] = output_specs_payload
 
         s1_env_lock = lock.environments["torch-export"]
         s1_lock_versions = {
@@ -257,7 +275,7 @@ def run_convert_stage(
                 "source": manifest.source.model_dump(mode="json"),
                 "input": manifest.input.model_dump(mode="json"),
                 "preprocess": manifest.preprocess.model_dump(mode="json"),
-                "output": {"num_classes": manifest.output.num_classes},
+                "output": s1_output_subset,
                 "export": manifest.export.model_dump(mode="json"),
             },
             tool_versions=s1_lock_versions,
@@ -275,6 +293,7 @@ def run_convert_stage(
             )
             s1_tool_versions = dict(s1_cached["tool_versions"])
             s1_tool_versions.setdefault("python", platform.python_version())
+            s1_converting_opset = int(s1_cached.get("converting_opset", manifest.export.opset))
             s1_cache_hit = True
         else:
             s1_onnx_tmp = tmp_dir / f"{manifest.id}.onnx.tmp"
@@ -294,6 +313,9 @@ def run_convert_stage(
                 parity_atol=manifest.export.parity_atol,
                 parity_samples_npy_path=str(parity_samples_path),
                 reference_outputs_npy_path=str(s1_ref_outputs_tmp),
+                reference_outputs_npz_path=str(s1_ref_npz_tmp) if s1_ref_npz_tmp else None,
+                output_names=output_names_payload,
+                output_specs=output_specs_payload,
                 output_artifact_path=str(s1_onnx_tmp),
                 parity_report_path=str(s1_parity_tmp),
                 log_file_path=str(s1_dir / "stage.log"),
@@ -314,12 +336,14 @@ def run_convert_stage(
                 "python": platform.python_version(),
                 **worker_versions,
             }
+            s1_converting_opset = int(res1.payload.get("converting_opset", manifest.export.opset))
             s1_cache_hit = False
             store.save_stage_cache(
                 s1_cache_key,
                 {
                     "stage": "source_to_onnx",
                     "tool_versions": s1_tool_versions,
+                    "converting_opset": s1_converting_opset,
                     "outputs": [
                         onnx_digest.model_dump(mode="json"),
                         s1_parity_digest.model_dump(mode="json"),
@@ -333,6 +357,17 @@ def run_convert_stage(
             art_root, manifest.id, "source_to_onnx", active_run_id
         )
         s1_rerun_cmp = compute_rerun_comparison([onnx_digest, s1_parity_digest], s1_prior_path)
+        s1_params: dict[str, Any] = {
+            "opset": manifest.export.opset,
+            "converting_opset": s1_converting_opset,
+            "input_shape": manifest.input.shape,
+            "parity_atol": manifest.export.parity_atol,
+            "stage_input_hash": s1_cache_key,
+            "cache_hit": s1_cache_hit,
+            "parity_max_abs_diff": s1_parity_obj.max_abs_diff,
+        }
+        if output_specs_payload:
+            s1_params["output_tensors"] = output_specs_payload
         s1_manifest = RunStageManifest(
             model_id=manifest.id,
             run_id=active_run_id,
@@ -340,14 +375,7 @@ def run_convert_stage(
             inputs=[weights_digest, manifest_digest],
             outputs=[onnx_digest, s1_parity_digest],
             tool_versions=s1_tool_versions,
-            parameters={
-                "opset": manifest.export.opset,
-                "input_shape": manifest.input.shape,
-                "parity_atol": manifest.export.parity_atol,
-                "stage_input_hash": s1_cache_key,
-                "cache_hit": s1_cache_hit,
-                "parity_max_abs_diff": s1_parity_obj.max_abs_diff,
-            },
+            parameters=s1_params,
             seed=seed,
             git=git_info,
             timestamp_utc=utc_now_iso(),
@@ -371,16 +399,19 @@ def run_convert_stage(
             "tf-convert.python_version": s2_env_lock.python_version,
             **s2_env_lock.packages,
         }
+        s2_manifest_subset: dict[str, Any] = {
+            "input": manifest.input.model_dump(mode="json"),
+            "preprocess": manifest.preprocess.model_dump(mode="json"),
+            "export": manifest.export.model_dump(mode="json"),
+            "parity_samples_sha256": parity_samples_sha256,
+        }
+        if output_specs_payload:
+            s2_manifest_subset["output_tensors"] = output_specs_payload
         s2_cache_key = store.compute_stage_input_hash(
             stage="onnx_to_tflite_fp32",
             model_id=manifest.id,
             input_digests=[onnx_digest],
-            manifest_subset={
-                "input": manifest.input.model_dump(mode="json"),
-                "preprocess": manifest.preprocess.model_dump(mode="json"),
-                "export": manifest.export.model_dump(mode="json"),
-                "parity_samples_sha256": parity_samples_sha256,
-            },
+            manifest_subset=s2_manifest_subset,
             tool_versions=s2_lock_versions,
             seed=seed,
         )
@@ -396,6 +427,7 @@ def run_convert_stage(
             )
             s2_tool_versions = dict(s2_cached["tool_versions"])
             s2_tool_versions.setdefault("python", platform.python_version())
+            s2_converting_opset = int(s2_cached.get("converting_opset", s1_converting_opset))
             s2_cache_hit = True
         else:
             s2_tflite_tmp = tmp_dir / f"{manifest.id}_fp32.tflite.tmp"
@@ -411,11 +443,14 @@ def run_convert_stage(
                 input_dtype=manifest.input.dtype,
                 layout_source=manifest.input.layout_source,
                 num_classes=manifest.output.num_classes,
-                opset=manifest.export.opset,
+                opset=s1_converting_opset,
                 parity_atol=manifest.export.parity_atol,
                 input_artifact_path=str(s1_onnx_dest),
                 parity_samples_npy_path=str(parity_samples_path),
                 reference_outputs_npy_path=str(s1_ref_outputs_tmp),
+                reference_outputs_npz_path=str(s1_ref_npz_tmp) if s1_ref_npz_tmp else None,
+                output_names=output_names_payload,
+                output_specs=output_specs_payload,
                 output_artifact_path=str(s2_tflite_tmp),
                 parity_report_path=str(s2_parity_tmp),
                 log_file_path=str(s2_dir / "stage.log"),
@@ -436,12 +471,14 @@ def run_convert_stage(
                 "python": platform.python_version(),
                 **worker_versions,
             }
+            s2_converting_opset = int(res2.payload.get("converting_opset", s1_converting_opset))
             s2_cache_hit = False
             store.save_stage_cache(
                 s2_cache_key,
                 {
                     "stage": "onnx_to_tflite_fp32",
                     "tool_versions": s2_tool_versions,
+                    "converting_opset": s2_converting_opset,
                     "outputs": [
                         tflite_digest.model_dump(mode="json"),
                         s2_parity_digest.model_dump(mode="json"),
@@ -463,6 +500,8 @@ def run_convert_stage(
             outputs=[tflite_digest, s2_parity_digest],
             tool_versions=s2_tool_versions,
             parameters={
+                "opset": manifest.export.opset,
+                "converting_opset": s2_converting_opset,
                 "input_shape": manifest.input.shape,
                 "parity_atol": manifest.export.parity_atol,
                 "stage_input_hash": s2_cache_key,
@@ -511,6 +550,31 @@ def run_convert_stage(
             "python": platform.python_version(),
         }
         total_duration = round(s1_duration + s2_duration, 4)
+        convert_params: dict[str, Any] = {
+            "opset": manifest.export.opset,
+            "converting_opset": s2_converting_opset,
+            "input_shape": manifest.input.shape,
+            "parity_atol": manifest.export.parity_atol,
+            "sub_stages": {
+                "source_to_onnx": {
+                    "duration_sec": s1_duration,
+                    "cache_hit": s1_cache_hit,
+                    "stage_input_hash": s1_cache_key,
+                },
+                "onnx_to_tflite_fp32": {
+                    "duration_sec": s2_duration,
+                    "cache_hit": s2_cache_hit,
+                    "stage_input_hash": s2_cache_key,
+                },
+            },
+            "parity_summary": {
+                "source_vs_onnx_max_abs_diff": s1_parity_obj.max_abs_diff,
+                "onnx_vs_tflite_fp32_max_abs_diff": s2_parity_obj.max_abs_diff,
+                "threshold_atol": manifest.export.parity_atol,
+            },
+        }
+        if output_specs_payload:
+            convert_params["output_tensors"] = output_specs_payload
         convert_manifest = RunStageManifest(
             model_id=manifest.id,
             run_id=active_run_id,
@@ -518,28 +582,7 @@ def run_convert_stage(
             inputs=[weights_digest, manifest_digest],
             outputs=[conv_onnx_digest, conv_tflite_digest],
             tool_versions=combined_versions,
-            parameters={
-                "opset": manifest.export.opset,
-                "input_shape": manifest.input.shape,
-                "parity_atol": manifest.export.parity_atol,
-                "sub_stages": {
-                    "source_to_onnx": {
-                        "duration_sec": s1_duration,
-                        "cache_hit": s1_cache_hit,
-                        "stage_input_hash": s1_cache_key,
-                    },
-                    "onnx_to_tflite_fp32": {
-                        "duration_sec": s2_duration,
-                        "cache_hit": s2_cache_hit,
-                        "stage_input_hash": s2_cache_key,
-                    },
-                },
-                "parity_summary": {
-                    "source_vs_onnx_max_abs_diff": s1_parity_obj.max_abs_diff,
-                    "onnx_vs_tflite_fp32_max_abs_diff": s2_parity_obj.max_abs_diff,
-                    "threshold_atol": manifest.export.parity_atol,
-                },
-            },
+            parameters=convert_params,
             seed=seed,
             git=git_info,
             timestamp_utc=utc_now_iso(),

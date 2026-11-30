@@ -60,6 +60,6 @@ quantization:
 export:
   opset: 17
   mcu_targets:
-    - cortex_m7_1m
-    - cortex_m4_512k
+    - cortex_m7_512k
+    - at32f435zmt7
   parity_atol: 0.0001

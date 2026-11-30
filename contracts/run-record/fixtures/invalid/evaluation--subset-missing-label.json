@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.5.0",
+  "model_id": "yolov8n_320",
+  "run_id": "run_20261129T010000Z_002",
+  "task": "detection",
+  "execution_device": "cpu",
+  "dataset_provenance": {
+    "name": "coco2017",
+    "split": "val2017",
+    "sample_count": 500,
+    "is_fallback_dataset": false,
+    "fallback_label": null,
+    "is_subset": true,
+    "subset_label": null
+  },
+  "conversion_loss": {
+    "source_framework": "pytorch",
+    "metric_name": "mAP@50",
+    "source_fp32_value": 47.2,
+    "tflite_fp32_value": 46.8,
+    "absolute_drop_pp": 0.4,
+    "relative_drop_pct": 0.8475
+  },
+  "variants": [
+    {
+      "variant": "fp32",
+      "model_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "metrics": { "mAP@50": 46.8 },
+      "primary_metric_name": "mAP@50",
+      "quantization_loss": {
+        "baseline_variant": "fp32",
+        "absolute_drop_pp": 0.0,
+        "relative_drop_pct": 0.0
+      },
+      "file_size_bytes": 12300288,
+      "compression_ratio": 1.0,
+      "eval_wall_time_sec": 18.2,
+      "mcu_deployable": false,
+      "mcu_deployable_reason": "FP32 baseline uses floating-point weights and activations"
+    }
+  ]
+}

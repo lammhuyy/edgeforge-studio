@@ -37,11 +37,43 @@
     },
     "variant": {
       "type": "string",
-      "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"]
+      "enum": ["fp32", "fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
     },
     "model_sha256": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
+    },
+    "model_filename": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_size_bytes": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "c_symbol_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "c_length_symbol": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "tool_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tflm_ops_list_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generated_at_utc": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "estimate_disclaimer": {
+      "type": "string",
+      "minLength": 1
     },
     "analysis_mode": {
       "type": "string",
@@ -102,7 +134,6 @@
     },
     "labels": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "string",
         "minLength": 1
@@ -110,7 +141,6 @@
     },
     "operators": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -135,6 +165,12 @@
           "classification": {
             "type": "string",
             "enum": ["OPTIMIZED", "REFERENCE", "UNSUPPORTED", "UNKNOWN"]
+          },
+          "resolver_method": {
+            "type": ["string", "null"]
+          },
+          "remediation_hint": {
+            "type": ["string", "null"]
           }
         }
       }
@@ -188,7 +224,6 @@
     },
     "target_verdicts": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -227,6 +262,10 @@
     },
     "mcu_ready": {
       "type": "boolean"
+    },
+    "mcu_ready_status": {
+      "type": "string",
+      "enum": ["MCU-READY", "NOT MCU-READY"]
     },
     "mcu_ready_reasons": {
       "type": "array",

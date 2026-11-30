@@ -2,11 +2,11 @@
 
 - **Owner**: `core`
 - **Consumers**: `api`
-- **Schema Version**: `1.2.0`
+- **Schema Version**: `1.4.0`
 
 ## Purpose
 
-Defines the declarative YAML schemas for curated zoo model manifests (`model-manifest`) and reference MCU target profiles (`mcu-target`). The `preprocess` block inside `model-manifest` serves as the single source of truth across calibration, evaluation, host checks, and the Raspberry Pi 5 edge runner.
+Defines the declarative YAML schemas for curated zoo model manifests (`model-manifest`) and reference MCU target profiles (`mcu-target`). The `preprocess` block inside `model-manifest` serves as the single source of truth across calibration, evaluation, host checks, and the Raspberry Pi 5 edge runner. Optional `1.4.0` fields add multi-output split detection descriptors (`output.kind: "yolo_split_norm"`, `output.tensors`, `output.postprocess`) and `quantization.min_unique_bins`.
 
 ## Owner
 
@@ -30,7 +30,7 @@ Follows Semantic Versioning (`MAJOR.MINOR.PATCH`) on `schema_version` (`1.0.0` b
 3. `preprocess` MUST specify `resize_mode`, `keep_aspect`, `color_order`, `mean`, `std`, and `scale` as the single source of truth across all host and edge consumers.
 4. `source.weights.committed_to_repo` MUST equal `false`; model weights and datasets MUST NEVER be committed to git, and `source.license` MUST be declared explicitly (e.g., `AGPL-3.0` for Ultralytics YOLOv8n).
 5. `datasets.calibration` and `datasets.evaluation` MUST be disjoint (must not share identical `path` and `split`).
-6. Every MCU target profile MUST specify `core` (`M4`, `M7`, or `M33`), `total_flash_bytes`, `total_sram_bytes`, `reserved_sram_pct` for stack/heap/application overhead, and `cmsis_nn_available` / `dsp_available` flags.
+6. Every MCU target profile MUST specify `core` (`M4`, `M7`, or `M33`), `total_flash_bytes`, `total_sram_bytes`, `reserved_sram_pct` for stack/heap/application overhead, and `cmsis_nn_available` / `dsp_available` flags; optional `1.3.0` metadata fields (`display_name`, `description`, `part_number`, `datasheet_url`, `margin_threshold_pct`) may be included additively without breaking earlier consumers.
 
 ## Error Semantics
 

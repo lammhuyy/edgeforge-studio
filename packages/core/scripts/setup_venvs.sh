@@ -10,18 +10,27 @@ VENVS_DIR="${VENVS_DIR:-$CORE_DIR/.venvs}"
 export PATH="$HOME/.local/bin:$PATH"
 
 DATASETS_ONLY=0
+YOLOV8N_ONLY=0
 SKIP_DATASETS="${SKIP_DATASET_SETUP:-0}"
+SKIP_WEIGHTS="${SKIP_WEIGHTS_SETUP:-0}"
+SKIP_COCO_DATASET="${SKIP_COCO_DATASET:-0}"
 
 for arg in "$@"; do
   case "$arg" in
     --datasets-only)
       DATASETS_ONLY=1
       ;;
+    --yolov8n-only)
+      YOLOV8N_ONLY=1
+      ;;
     --skip-datasets)
       SKIP_DATASETS=1
       ;;
+    --skip-weights)
+      SKIP_WEIGHTS=1
+      ;;
     *)
-      echo "Usage: $0 [--datasets-only | --skip-datasets]" >&2
+      echo "Usage: $0 [--datasets-only | --yolov8n-only | --skip-datasets | --skip-weights]" >&2
       exit 1
       ;;
   esac
@@ -87,7 +96,7 @@ verify_env_imports() {
   local env_name="$1"
   local py_bin="$VENVS_DIR/$env_name/bin/python"
   if [[ "$env_name" == "torch-export" ]]; then
-    "$py_bin" -c "import torch, torchvision, onnx, onnxruntime, numpy, pydantic, yaml; print(f'torch-export ok: torch={torch.__version__} onnx={onnx.__version__} ort={onnxruntime.__version__}')"
+    "$py_bin" -c "import torch, torchvision, ultralytics, onnx, onnxruntime, numpy, pydantic, yaml; print(f'torch-export ok: torch={torch.__version__} ultralytics={ultralytics.__version__} onnx={onnx.__version__} ort={onnxruntime.__version__}')"
   else
     "$py_bin" -c "import tensorflow, tf_keras, onnx2tf, onnx, onnxruntime, onnx_graphsurgeon, sng4onnx, numpy, pydantic, yaml; print(f'tf-convert ok: tf={tensorflow.__version__} onnx2tf={onnx2tf.__version__} ort={onnxruntime.__version__}')"
   fi
@@ -104,9 +113,14 @@ verify_core_litert() {
     fi
   fi
   if "$core_py" -c "import ai_edge_litert.interpreter as litert; import importlib.metadata as m; print(f'core litert ok: ai-edge-litert={m.version(\"ai-edge-litert\")} (CPU-only, no full TensorFlow)')" 2>/dev/null; then
+    :
+  else
+    echo "WARN: ai-edge-litert not yet installed in core Python ($core_py). Install packages/core (pip install -e packages/core) to enable CPU LiteRT evaluation." >&2
+  fi
+  if "$core_py" -c "import pycocotools.coco, pycocotools.cocoeval; import importlib.metadata as m; print(f'core pycocotools ok: pycocotools={m.version(\"pycocotools\")}')" 2>/dev/null; then
     return 0
   fi
-  echo "WARN: ai-edge-litert not yet installed in core Python ($core_py). Install packages/core (pip install -e packages/core) to enable CPU LiteRT evaluation." >&2
+  echo "WARN: pycocotools not yet installed in core Python ($core_py). Install packages/core (pip install -e packages/core or uv pip install pycocotools==2.0.8) to enable COCO mAP@50 detection evaluation." >&2
 }
 
 prepare_imagenette_dataset() {
@@ -148,8 +162,89 @@ prepare_imagenette_dataset() {
   echo "==> Imagenette2 dataset ready at $manifest_path"
 }
 
+prepare_coco2017_dataset() {
+  local manifest_path="${EDGEFORGE_COCO2017_PATH:-/var/lib/edgeforge/datasets/coco2017_subset}"
+  local local_dir="${EDGEFORGE_LOCAL_COCO2017_DIR:-$REPO_ROOT/data/local/coco2017_subset}"
+  local fetch_script="$REPO_ROOT/data/scripts/fetch_coco2017_subsets.py"
+
+  if [[ -d "$manifest_path/train" && -d "$manifest_path/val" && -f "$manifest_path/annotations/instances_val2017_subset500.json" ]]; then
+    echo "==> COCO 2017 subsets already ready at $manifest_path"
+    return 0
+  fi
+
+  if [[ ! -d "$local_dir/train" || ! -d "$local_dir/val" || ! -f "$local_dir/annotations/instances_val2017_subset500.json" ]]; then
+    echo "==> Preparing COCO 2017 calibration/eval subsets at $local_dir"
+    python3 "$fetch_script" --output-dir "$local_dir" --calibration-count 200 --evaluation-count 500 --seed 42
+  fi
+
+  if [[ "$local_dir" == "$manifest_path" ]]; then
+    return 0
+  fi
+
+  local parent_dir
+  parent_dir="$(dirname "$manifest_path")"
+  if mkdir -p "$parent_dir" 2>/dev/null && [[ -w "$parent_dir" ]]; then
+    ln -sfn "$local_dir" "$manifest_path"
+    echo "==> Linked $manifest_path -> $local_dir"
+  elif command -v sudo >/dev/null 2>&1; then
+    echo "==> Linking $manifest_path -> $local_dir (requires sudo)"
+    sudo mkdir -p "$parent_dir"
+    sudo ln -sfn "$local_dir" "$manifest_path"
+  else
+    echo "ERROR: Cannot create $parent_dir without sudo. Run manually:" >&2
+    echo "  sudo mkdir -p \"$parent_dir\" && sudo ln -sfn \"$local_dir\" \"$manifest_path\"" >&2
+    return 1
+  fi
+
+  if [[ ! -d "$manifest_path/train" || ! -d "$manifest_path/val" || ! -f "$manifest_path/annotations/instances_val2017_subset500.json" ]]; then
+    echo "ERROR: Expected COCO 2017 subsets not found under $manifest_path" >&2
+    return 1
+  fi
+  echo "==> COCO 2017 subsets ready at $manifest_path"
+}
+
+prepare_yolov8n_weights() {
+  local weights_path="${EDGEFORGE_YOLOV8N_WEIGHTS_PATH:-$CORE_DIR/cache/weights/yolov8n.pt}"
+  local weights_url="${EDGEFORGE_YOLOV8N_WEIGHTS_URL:-https://github.com/ultralytics/assets/releases/download/v8.2.0/yolov8n.pt}"
+
+  if [[ -s "$weights_path" ]]; then
+    echo "==> YOLOv8n weights already cached (gitignored, Ultralytics AGPL-3.0) at $weights_path"
+    return 0
+  fi
+
+  echo "==> Downloading YOLOv8n weights (Ultralytics AGPL-3.0, gitignored) -> $weights_path"
+  mkdir -p "$(dirname "$weights_path")"
+  python3 -c '
+import os, pathlib, shutil, sys, urllib.request
+url, dest_str = sys.argv[1], sys.argv[2]
+if not url.startswith("https://"):
+    raise ValueError(f"Only HTTPS weight URLs are allowed, got {url!r}")
+dest = pathlib.Path(dest_str)
+tmp = dest.with_name(f"{dest.name}.part")
+req = urllib.request.Request(url, headers={"User-Agent": "edgeforge-setup/1.0"})
+with urllib.request.urlopen(req, timeout=120) as resp, tmp.open("wb") as fh:
+    shutil.copyfileobj(resp, fh, length=1024 * 1024)
+os.replace(tmp, dest)
+' "$weights_url" "$weights_path"
+  echo "==> YOLOv8n weights ready at $weights_path"
+}
+
 if [[ "$DATASETS_ONLY" == "1" ]]; then
   prepare_imagenette_dataset
+  if [[ "$SKIP_COCO_DATASET" != "1" ]]; then
+    prepare_coco2017_dataset
+  fi
+  exit 0
+fi
+
+if [[ "$YOLOV8N_ONLY" == "1" ]]; then
+  verify_core_litert
+  if [[ "$SKIP_COCO_DATASET" != "1" ]]; then
+    prepare_coco2017_dataset
+  fi
+  if [[ "$SKIP_WEIGHTS" != "1" ]]; then
+    prepare_yolov8n_weights
+  fi
   exit 0
 fi
 
@@ -163,6 +258,13 @@ verify_core_litert
 
 if [[ "$SKIP_DATASETS" != "1" ]]; then
   prepare_imagenette_dataset
+  if [[ "$SKIP_COCO_DATASET" != "1" ]]; then
+    prepare_coco2017_dataset
+  fi
+fi
+
+if [[ "$SKIP_WEIGHTS" != "1" ]]; then
+  prepare_yolov8n_weights
 fi
 
 echo "==> Done. Isolated worker environments ready under $VENVS_DIR"

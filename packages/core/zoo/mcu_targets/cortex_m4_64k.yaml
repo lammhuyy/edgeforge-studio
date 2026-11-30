@@ -1,0 +1,13 @@
+# Generic Cortex-M4 64 KB SRAM class reference profile (static-analysis-only estimates).
+# No physical MCU board, vendor affiliation, endorsement, or feature parity is claimed.
+schema_version: "1.3.0"
+name: cortex_m4_64k
+display_name: "Cortex-M4 64 KB SRAM Class (Reference)"
+description: "Generic 64 KB SRAM / 256 KB Flash ARM Cortex-M4 reference profile for static-analysis-only estimates; not affiliated with or endorsed by any MCU vendor."
+core: M4
+total_flash_bytes: 262144
+total_sram_bytes: 65536
+reserved_sram_pct: 25.0
+margin_threshold_pct: 15.0
+cmsis_nn_available: true
+dsp_available: true

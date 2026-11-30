@@ -1,0 +1,76 @@
+schema_version: "1.4.0"
+id: yolov8n_320
+display_name: Ultralytics YOLOv8n (320x320 Quantization-Safe Split Head)
+task: detection
+source:
+  framework: pytorch
+  entrypoint: edgeforge_core.zoo.entrypoints:yolov8n_320
+  weights:
+    location: cache/weights/yolov8n.pt
+    location_type: local_path
+    sha256: null
+    committed_to_repo: false
+  license: AGPL-3.0
+input:
+  shape: [1, 320, 320, 3]
+  dtype: float32
+  layout_source: NCHW
+preprocess:
+  resize_mode: letterbox
+  keep_aspect: true
+  color_order: RGB
+  mean: [0.0, 0.0, 0.0]
+  std: [1.0, 1.0, 1.0]
+  scale: 0.00392156862745098
+output:
+  kind: yolo_split_norm
+  num_classes: 80
+  labels:
+    - person
+    - bicycle
+    - car
+  tensors:
+    - name: boxes
+      role: boxes_norm
+      shape: [1, 4, 2100]
+      value_range: [0.0, 1.0]
+    - name: scores
+      role: class_scores
+      shape: [1, 80, 2100]
+      value_range: [0.0, 1.0]
+  postprocess:
+    box_format: cxcywh_norm
+    conf_threshold: 0.25
+    eval_conf_threshold: 0.001
+    iou_threshold: 0.45
+    eval_iou_threshold: 0.65
+    max_detections: 300
+datasets:
+  calibration:
+    path: /var/lib/edgeforge/datasets/coco2017_subset
+    split: train
+    count: 200
+    seed: 42
+  evaluation:
+    path: /var/lib/edgeforge/datasets/coco2017_subset
+    split: val
+    count: 500
+    seed: 42
+metrics:
+  - mAP@50
+quantization:
+  default_modes:
+    - fp32
+    - fp16
+    - int8_full
+  io_type: int8
+  leak_policy: flag
+  min_unique_bins: 2
+export:
+  opset: 12
+  mcu_targets:
+    - cortex_m4_64k
+    - cortex_m33_256k
+    - cortex_m7_512k
+    - at32f435zmt7
+  parity_atol: 0.001

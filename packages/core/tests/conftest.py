@@ -154,7 +154,7 @@ def write_test_manifest(
         "quantization": quant_block,
         "export": {
             "opset": 17,
-            "mcu_targets": ["cortex_m7_1m"],
+            "mcu_targets": ["cortex_m7_512k"],
             "parity_atol": parity_atol,
         },
     }

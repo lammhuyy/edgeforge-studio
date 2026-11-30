@@ -193,8 +193,21 @@ def test_tf_convert_real_stack_failure_branches_and_stdout_isolation(
             _ = idx
             return np.ones((self._batch, 4), dtype=np.float32) * 0.5
 
+    class _FakeConverterInstance:
+        def __init__(self, saved_model_dir: str) -> None:
+            self._saved_model_dir = Path(saved_model_dir)
+
+        def convert(self) -> bytes:
+            return (self._saved_model_dir / "model_float32.tflite").read_bytes()
+
+    class _FakeTFLiteConverter:
+        @staticmethod
+        def from_saved_model(saved_model_dir: str) -> _FakeConverterInstance:
+            return _FakeConverterInstance(saved_model_dir)
+
     class _FakeTFLiteModule:
         Interpreter = _FakeInterpreter
+        TFLiteConverter = _FakeTFLiteConverter
 
     class _FakeTF:
         __version__ = "2.18.0-stub"
@@ -211,8 +224,9 @@ def test_tf_convert_real_stack_failure_branches_and_stdout_isolation(
             output_folder_path: str,
             batch_size: int | None = None,
             non_verbose: bool = True,
+            **kwargs: Any,
         ) -> None:
-            _ = (input_onnx_file_path, batch_size, non_verbose)
+            _ = (input_onnx_file_path, batch_size, non_verbose, kwargs)
             print("NOISY_ONNX2TF_BANNER")
             out_file = Path(output_folder_path) / "model_float32.tflite"
             out_file.write_bytes(b"\x1c\x00\x00\x00TFL3stub")
@@ -223,6 +237,9 @@ def test_tf_convert_real_stack_failure_branches_and_stdout_isolation(
 
         def get_inputs(self) -> list[Any]:
             return [_FakeTensor([1, 3, 4, 4], np.zeros((1,), dtype=np.float32))]
+
+        def get_outputs(self) -> list[Any]:
+            return [_SessionInput()]
 
         def run(
             self, output_names: Any, feed: dict[str, NDArray[np.float32]]

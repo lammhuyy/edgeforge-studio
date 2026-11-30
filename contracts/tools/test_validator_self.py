@@ -211,3 +211,68 @@ def test_self_rejects_fixture_incompatible_schema_version(tmp_path: Path) -> Non
     )
     compat_errors, _ = validate_all(root, check_inventory=False)
     assert not compat_errors
+
+
+def test_self_catches_profile_lower_bound_exceeding_planned_estimate(tmp_path: Path) -> None:
+    root = _write_minimal_contract(tmp_path, name="run-record")
+    cdir = root / "run-record"
+    (cdir / "schemas" / "profile.schema.json").write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$id": "https://edgeforge.local/contracts/run-record/profile.schema.json",
+                "type": "object",
+                "required": ["schema_version", "arena_estimates"],
+                "properties": {
+                    "schema_version": {"type": "string", "pattern": r"^[0-9]+\.[0-9]+\.[0-9]+$"},
+                    "arena_estimates": {
+                        "type": "object",
+                        "required": ["lower_bound", "planned_estimate"],
+                        "properties": {
+                            "lower_bound": {
+                                "type": "object",
+                                "required": ["bytes"],
+                                "properties": {"bytes": {"type": "integer", "minimum": 0}},
+                            },
+                            "planned_estimate": {
+                                "type": "object",
+                                "required": ["bytes"],
+                                "properties": {"bytes": {"type": "integer", "minimum": 0}},
+                            },
+                        },
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (cdir / "fixtures" / "valid" / "profile--ok.json").write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "arena_estimates": {
+                    "lower_bound": {"bytes": 128},
+                    "planned_estimate": {"bytes": 256},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_path = cdir / "fixtures" / "invalid" / "profile--lower-exceeds-planned.json"
+    bad_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0.0",
+                "arena_estimates": {
+                    "lower_bound": {"bytes": 512},
+                    "planned_estimate": {"bytes": 256},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    errors, invalid_diags = validate_all(root, check_inventory=False)
+    assert not errors
+    diag = invalid_diags[bad_path][0]
+    assert "lower_bound.bytes" in diag
+    assert "planned_estimate.bytes" in diag

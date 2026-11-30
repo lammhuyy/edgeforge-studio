@@ -1,0 +1,47 @@
+{
+  "schema_version": "1.5.0",
+  "model_id": "yolov8n_320",
+  "run_id": "run_20261129T010000Z_002",
+  "stage": "quantize_int8_full",
+  "inputs": [
+    {
+      "name": "onnx",
+      "path_rel": "artifacts/yolov8n_320/run_20261129T010000Z_002/convert/yolov8n_320.onnx",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "size_bytes": 12451840
+    }
+  ],
+  "outputs": [],
+  "tool_versions": {
+    "edgeforge_core": "0.1.0",
+    "python": "3.11.10"
+  },
+  "parameters": {
+    "mode": "int8_full"
+  },
+  "seed": 42,
+  "git": {
+    "commit_sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+    "dirty": false
+  },
+  "timestamp_utc": "2026-11-29T01:00:12Z",
+  "duration_sec": 1.0,
+  "rerun_comparison": null,
+  "output_tensors": [
+    {
+      "tensor_name": "scores",
+      "role": "class_scores",
+      "shape": [1, 80, 2100],
+      "dtype": "int8",
+      "scale": 2.57,
+      "zero_point": -128,
+      "quant_params_valid": true,
+      "unique_quantized_values": 1,
+      "min_unique_bins_required": 2,
+      "collapsed": true,
+      "collapse_reason": null,
+      "all_finite": true
+    }
+  ],
+  "collapse_detected": true
+}

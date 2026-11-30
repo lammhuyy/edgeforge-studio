@@ -36,7 +36,7 @@
     },
     "variant": {
       "type": "string",
-      "enum": ["fp32", "fp16", "int8_dynamic", "int8_full"]
+      "enum": ["fp32", "fp16", "int8_dynamic", "int8_full", "int8_full_floatio", "unknown"]
     },
     "model_sha256": {
       "$ref": "#/$defs/sha256"
@@ -65,9 +65,35 @@
       "type": "integer",
       "minimum": 0
     },
+    "subgraph_inputs": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "subgraph_outputs": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "peak_operator_index": {
+      "type": ["integer", "null"],
+      "minimum": 0
+    },
+    "total_macs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "total_flops": {
+      "type": "integer",
+      "minimum": 0
+    },
     "operators": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
       "items": {
         "$ref": "#/$defs/operator_entry"
       }
@@ -127,12 +153,36 @@
             "bytes": {
               "type": "integer",
               "minimum": 0
+            },
+            "packed_activation_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "per_tensor_overhead_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "overhead_bytes": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         },
         "scratch_and_interpreter_captured": {
           "type": "boolean",
           "const": false
+        },
+        "persistent_buffers_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scratch_buffers_estimate_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "persistent_and_scratch_note": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },
@@ -157,7 +207,7 @@
     },
     "target_verdicts": {
       "type": "array",
-      "minItems": 1,
+      "minItems": 0,
       "items": {
         "$ref": "#/$defs/target_verdict_entry"
       }
@@ -220,6 +270,13 @@
         "macs": {
           "type": "integer",
           "minimum": 0
+        },
+        "flops": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_peak": {
+          "type": "boolean"
         }
       }
     },
@@ -245,7 +302,7 @@
         },
         "shape": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 0,
           "items": {
             "type": "integer",
             "minimum": -1
@@ -286,6 +343,16 @@
           ]
         },
         "buffer_size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "is_variable": {
+          "type": "boolean"
+        },
+        "is_constant": {
+          "type": "boolean"
+        },
+        "byte_size": {
           "type": "integer",
           "minimum": 0
         }

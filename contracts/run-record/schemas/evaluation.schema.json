@@ -69,24 +69,53 @@
         },
         "dataset_sha256": {
           "$ref": "#/$defs/sha256"
+        },
+        "is_subset": {
+          "type": "boolean"
+        },
+        "subset_label": {
+          "type": ["string", "null"]
         }
       },
-      "if": {
-        "properties": {
-          "is_fallback_dataset": {
-            "const": true
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "is_fallback_dataset": {
+                "const": true
+              }
+            },
+            "required": ["is_fallback_dataset"]
+          },
+          "then": {
+            "properties": {
+              "fallback_label": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         },
-        "required": ["is_fallback_dataset"]
-      },
-      "then": {
-        "properties": {
-          "fallback_label": {
-            "type": "string",
-            "minLength": 1
+        {
+          "if": {
+            "properties": {
+              "is_subset": {
+                "const": true
+              }
+            },
+            "required": ["is_subset"]
+          },
+          "then": {
+            "required": ["subset_label"],
+            "properties": {
+              "subset_label": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         }
-      }
+      ]
     },
     "conversion_loss": {
       "type": "object",
@@ -138,6 +167,21 @@
       "items": {
         "$ref": "#/$defs/variant_evaluation"
       }
+    },
+    "recommended_variant": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "string",
+          "enum": ["fp32", "fp16", "int8_dynamic", "int8_full", "int8_full_floatio"]
+        }
+      ]
+    },
+    "recommended_variant_reason": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "string", "minLength": 1 }
+      ]
     }
   },
   "$defs": {
@@ -232,6 +276,120 @@
         "mcu_deployable_reason": {
           "type": "string",
           "minLength": 1
+        },
+        "output_tensors": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/output_tensor_quantization_report"
+          }
+        },
+        "collapse_detected": {
+          "type": "boolean"
+        }
+      }
+    },
+    "output_tensor_quantization_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tensor_name",
+        "shape",
+        "dtype",
+        "quant_params_valid",
+        "collapsed",
+        "all_finite"
+      ],
+      "properties": {
+        "tensor_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "enum": ["boxes_norm", "class_scores", "logits", "probabilities"] }
+          ]
+        },
+        "shape": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "dtype": {
+          "type": "string",
+          "enum": ["float32", "float16", "int8", "uint8"]
+        },
+        "scale": {
+          "type": ["number", "null"]
+        },
+        "zero_point": {
+          "type": ["integer", "null"]
+        },
+        "quant_params_valid": {
+          "type": "boolean"
+        },
+        "unique_quantized_values": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 0 }
+          ]
+        },
+        "min_unique_bins_required": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "integer", "minimum": 1 }
+          ]
+        },
+        "collapsed": {
+          "type": "boolean"
+        },
+        "collapse_reason": {
+          "type": ["string", "null"]
+        },
+        "max_abs_diff": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "number", "minimum": 0 }
+          ]
+        },
+        "mean_abs_diff": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "number", "minimum": 0 }
+          ]
+        },
+        "rmse": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "number", "minimum": 0 }
+          ]
+        },
+        "pearson_r": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "number", "minimum": -1.0, "maximum": 1.0 }
+          ]
+        },
+        "all_finite": {
+          "type": "boolean"
+        }
+      },
+      "if": {
+        "properties": {
+          "collapsed": { "const": true }
+        },
+        "required": ["collapsed"]
+      },
+      "then": {
+        "required": ["collapse_reason"],
+        "properties": {
+          "collapse_reason": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       }
     }

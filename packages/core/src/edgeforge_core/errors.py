@@ -14,11 +14,13 @@ from pydantic import (
     model_validator,
 )
 
+from edgeforge_core.export_metadata import ModelMetadataReport
 from edgeforge_core.provenance import (
     SAFE_ID_PATTERN,
     SEMVER_PATTERN,
     SHA256_PATTERN,
     EvaluationReport,
+    ProfileReport,
     QuantizedVariantRecord,
     RunStageManifest,
 )
@@ -43,6 +45,7 @@ ErrorStage = Literal[
 ]
 
 _OP_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"onnx_op_name\s*:\s*([A-Za-z0-9_./:-]+)"),
     re.compile(r"op_type\s*=\s*([A-Za-z0-9_.:-]+)"),
     re.compile(r"Unsupported\s+(?:ONNX\s+)?(?:operator|op)\s*[:=]?\s*['\"]?([A-Za-z0-9_.:-]+)"),
     re.compile(r"Exporting\s+the\s+operator\s+([A-Za-z0-9_.:-]+)\s+to\s+ONNX"),
@@ -182,6 +185,112 @@ class EvaluateCliEnvelope(BaseModel):
 
     @model_validator(mode="after")
     def _validate_ok_consistency(self) -> EvaluateCliEnvelope:
+        if self.ok:
+            if self.data is None or self.error is not None:
+                raise ValueError("When ok is True, data must be populated and error must be None")
+        else:
+            if self.data is not None or self.error is None:
+                raise ValueError("When ok is False, data must be None and error must be populated")
+        return self
+
+
+class ProfileCliData(BaseModel):
+    """Successful payload for edgeforge profile --json conforming to core-facade v1.4.0."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    profile_path_rel: str = Field(min_length=1)
+    profile: ProfileReport
+    manifest: RunStageManifest | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_manifest(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        if data.get("manifest") is None:
+            data.pop("manifest", None)
+        return data
+
+
+class ProfileCliEnvelope(BaseModel):
+    """CLI JSON envelope conforming to contracts/core-facade/schemas/cli-profile.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.4.0", pattern=SEMVER_PATTERN)
+    command: Literal["profile"] = "profile"
+    ok: bool
+    data: ProfileCliData | None = None
+    error: StructuredError | None = None
+
+    @model_validator(mode="after")
+    def _validate_ok_consistency(self) -> ProfileCliEnvelope:
+        if self.ok:
+            if self.data is None or self.error is not None:
+                raise ValueError("When ok is True, data must be populated and error must be None")
+        else:
+            if self.data is not None or self.error is None:
+                raise ValueError("When ok is False, data must be None and error must be populated")
+        return self
+
+
+class ExportCliData(BaseModel):
+    """Successful payload for edgeforge export --json conforming to core-facade v1.5.0."""
+
+    model_config = ConfigDict(extra="forbid", protected_namespaces=())
+
+    bundle_dir_rel: str = Field(min_length=1)
+    tflite_path_rel: str = Field(min_length=1)
+    header_path_rel: str = Field(min_length=1)
+    source_path_rel: str | None = Field(default=None, min_length=1)
+    resolver_path_rel: str | None = Field(default=None, min_length=1)
+    readme_path_rel: str | None = Field(default=None, min_length=1)
+    metadata_path_rel: str = Field(min_length=1)
+    bundle_zip_path_rel: str | None = Field(default=None, min_length=1)
+    out_path: str | None = Field(default=None, min_length=1)
+    bundle_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    bundle_size_bytes: int | None = Field(default=None, ge=1)
+    files: list[str] | None = Field(default=None, min_length=1)
+    metadata: ModelMetadataReport
+    manifest: RunStageManifest | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize_omit_none_optionals(
+        self,
+        handler: SerializerFunctionWrapHandler,
+    ) -> dict[str, Any]:
+        data = cast(dict[str, Any], handler(self))
+        for key in (
+            "source_path_rel",
+            "resolver_path_rel",
+            "readme_path_rel",
+            "bundle_zip_path_rel",
+            "out_path",
+            "bundle_sha256",
+            "bundle_size_bytes",
+            "files",
+            "manifest",
+        ):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
+
+
+class ExportCliEnvelope(BaseModel):
+    """CLI JSON envelope conforming to contracts/core-facade/schemas/cli-export.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(default="1.5.0", pattern=SEMVER_PATTERN)
+    command: Literal["export"] = "export"
+    ok: bool
+    data: ExportCliData | None = None
+    error: StructuredError | None = None
+
+    @model_validator(mode="after")
+    def _validate_ok_consistency(self) -> ExportCliEnvelope:
         if self.ok:
             if self.data is None or self.error is not None:
                 raise ValueError("When ok is True, data must be populated and error must be None")

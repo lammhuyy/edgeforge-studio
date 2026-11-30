@@ -92,8 +92,10 @@ def _enumerate_dataset_split(
                 stage="quantize",
                 message=f"{role.capitalize()} dataset directory not found: {split_dir}",
                 remediation=(
-                    f"Ensure datasets.{role}.path/split exists on disk so calibration sampling "
-                    "and calibration/evaluation disjointness can be verified before quantization."
+                    f"Ensure datasets.{role}.path/split exists on disk (see data/README.md and "
+                    "data/scripts/fetch_coco2017_subsets.py for COCO 2017 setup) so calibration "
+                    "sampling and calibration/evaluation disjointness can be verified before "
+                    "quantization."
                 ),
             )
         )
@@ -183,11 +185,21 @@ def _enumerate_dataset_split(
     return split_dir, records, False
 
 
+def _extract_image_id_tokens(rec: CalibrationSampleRecord) -> set[str]:
+    p = Path(rec.path)
+    stem = p.stem
+    tokens = {p.name, stem}
+    if stem.isdigit():
+        tokens.add(str(int(stem)))
+    return tokens
+
+
 def _verify_disjoint_sets(
     cal_records: list[CalibrationSampleRecord],
     eval_records: list[CalibrationSampleRecord],
     *,
     check_sample_ids: bool,
+    check_image_ids: bool = False,
 ) -> None:
     """Fail fast if calibration and evaluation sets overlap by path, content SHA-256, or ID."""
     cal_by_path = {r.path: r for r in cal_records}
@@ -208,7 +220,13 @@ def _verify_disjoint_sets(
         eval_ids = {r.sample_id for r in eval_records}
         shared_ids = sorted(cal_ids & eval_ids)
 
-    if not shared_paths and not shared_hashes and not shared_ids:
+    shared_image_ids: list[str] = []
+    if check_image_ids:
+        cal_tokens = {tok for r in cal_records for tok in _extract_image_id_tokens(r)}
+        eval_tokens = {tok for r in eval_records for tok in _extract_image_id_tokens(r)}
+        shared_image_ids = sorted(cal_tokens & eval_tokens)
+
+    if not shared_paths and not shared_hashes and not shared_ids and not shared_image_ids:
         return
 
     details: list[str] = []
@@ -221,6 +239,9 @@ def _verify_disjoint_sets(
     if shared_ids:
         examples_id = ", ".join(shared_ids[:5])
         details.append(f"{len(shared_ids)} shared sample_id(s): {examples_id}")
+    if shared_image_ids:
+        examples_img = ", ".join(shared_image_ids[:5])
+        details.append(f"{len(shared_image_ids)} shared image identifier(s): {examples_img}")
     if shared_paths:
         examples_p = ", ".join(shared_paths[:5])
         details.append(f"{len(shared_paths)} shared file path(s): {examples_p}")
@@ -350,10 +371,12 @@ def prepare_calibration_dataset(
             )
         )
 
+    is_detection = manifest.task == "detection"
     _verify_disjoint_sets(
         cal_records,
         eval_records,
-        check_sample_ids=(cal_explicit_ids and eval_explicit_ids),
+        check_sample_ids=(cal_explicit_ids and eval_explicit_ids) or is_detection,
+        check_image_ids=is_detection,
     )
 
     rng = np.random.default_rng(cal_spec.seed)

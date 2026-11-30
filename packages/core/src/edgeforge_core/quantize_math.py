@@ -61,6 +61,81 @@ def load_golden_quantize_vector(path: Path) -> GoldenQuantizeVector:
     return GoldenQuantizeVector.model_validate(payload)
 
 
+class GoldenYoloBoxesTensor(BaseModel):
+    """Split-head normalized boxes tensor descriptor in yolo-postprocess-vector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    shape: list[int] = Field(min_length=3, max_length=3)
+    layout: Literal["cxcywh_norm"]
+    data: list[Any] = Field(min_length=1)
+
+
+class GoldenYoloScoresTensor(BaseModel):
+    """Split-head class scores tensor descriptor in yolo-postprocess-vector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    shape: list[int] = Field(min_length=3, max_length=3)
+    layout: Literal["class_probs"]
+    data: list[Any] = Field(min_length=1)
+
+
+class GoldenYoloPostprocessParams(BaseModel):
+    """Postprocessing geometry and threshold parameters in yolo-postprocess-vector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    conf_threshold: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    iou_threshold: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+    max_detections: int = Field(ge=1)
+    input_width: int = Field(ge=1)
+    input_height: int = Field(ge=1)
+    orig_width: int = Field(ge=1)
+    orig_height: int = Field(ge=1)
+    resize_mode: Literal["letterbox", "bilinear", "none"]
+
+
+class GoldenExpectedBox(BaseModel):
+    """Expected post-NMS rescaled box entry in yolo-postprocess-vector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    xyxy: list[float] = Field(min_length=4, max_length=4)
+    class_id: int = Field(ge=0)
+    score: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+
+
+class GoldenPostprocessTolerance(BaseModel):
+    """Coordinate and score parity tolerances in yolo-postprocess-vector."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    coord_atol: float = Field(ge=0.0, allow_inf_nan=False)
+    score_atol: float = Field(ge=0.0, allow_inf_nan=False)
+
+
+class GoldenYoloPostprocessVector(BaseModel):
+    """Golden detection postprocess vector matching yolo-postprocess-vector.schema.json."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: str = Field(pattern=SEMVER_PATTERN)
+    vector_id: str = Field(pattern=SAFE_ID_PATTERN)
+    description: str = Field(min_length=1)
+    boxes_norm: GoldenYoloBoxesTensor
+    class_scores: GoldenYoloScoresTensor
+    params: GoldenYoloPostprocessParams
+    expected_boxes: list[GoldenExpectedBox]
+    tolerance: GoldenPostprocessTolerance
+
+
+def load_golden_yolo_postprocess_vector(path: Path) -> GoldenYoloPostprocessVector:
+    """Load and validate a golden split-head detection postprocess vector JSON fixture."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    return GoldenYoloPostprocessVector.model_validate(payload)
+
+
 def quantize_affine_int8(
     values: Sequence[float] | NDArray[Any],
     *,
